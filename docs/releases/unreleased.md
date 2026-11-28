@@ -1,4 +1,6 @@
-# Kaferry unreleased
+# Kaferry v0.14.0
+
+This release adds a first-run guide and makes Kafka copies bounded by default.
 
 ## Changes
 
