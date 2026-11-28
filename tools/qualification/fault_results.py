@@ -185,6 +185,8 @@ def _validate_observations(case, root, require_fault):
                 timestamp(sample[key], start, finish)
             if not start <= sample['saved_observed_at'] <= sample['destination_snapshot_started_at'] <= sample['destination_snapshot_finished_at'] <= finish:
                 raise ValueError('fault sample lacks ordered saved/destination capture times')
+            captured = sample.get('snapshot_captured_at', finish)
+            timestamp(captured, sample['destination_snapshot_finished_at'], finish)
             if len(sample['source_ends']) != len(partitions) or len(sample['destination_ends']) != len(partitions):
                 raise ValueError('fault sample end offsets omitted partitions')
             for offset in sample['source_ends']+sample['destination_ends']:
@@ -210,7 +212,7 @@ def _validate_observations(case, root, require_fault):
                 injected = min(injection['at'] for injection in event['injections'])
                 baseline = case['id'] == 'fault/blocking-commit' or all(part['confirmed_prefix'] > 0 for part in sample['partitions'])
                 phase['before'] += finish < injected and baseline
-                phase['fault'] += start >= injected and finish <= event['healed_at']
+                phase['fault'] += start >= injected and captured <= event['healed_at']
                 phase['recovery'] += start >= event['healed_at'] and finish <= event['recovery_until']
                 phase['after'] += (sample.get('reason') == 'post-recovery' and start >= event['closed_at'] and
                                    sample['destination_snapshot_started_at'] >= event['destination_end_observed_at'])

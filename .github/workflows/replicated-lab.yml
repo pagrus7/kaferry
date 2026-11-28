@@ -21,6 +21,8 @@ on:
       - 'src/tests/system/fixtures.go'
       - 'src/tests/qualification/fault-timeouts-ms.json'
       - 'tools/qualification/qualify.py'
+      - 'tools/qualification/fixtures.py'
+      - 'tools/qualification/run_io.py'
       - 'tools/qualification/replicated_evidence.py'
       - 'tools/qualification/broker_probe.py'
       - 'tools/qualification/test_qualify.py'
