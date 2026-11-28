@@ -242,7 +242,7 @@ class Oracle:
         self.samples.write(json.dumps(value, sort_keys=True)+'\n')
         self.samples.flush()
 
-    def sample(self, reason='periodic'):
+    def sample(self, reason='periodic', notify_snapshot=False):
         started = time.time()
         try:
             saved = self.progress.committed(self.parts, timeout=1)
@@ -269,6 +269,8 @@ class Oracle:
             self.emit(dict(kind='unavailable', started_at=started, finished_at=time.time(), error=str(error)))
             self.last_sample = time.monotonic()
             return False
+        if notify_snapshot:
+            print(json.dumps(dict(snapshot_captured=True)), flush=True)
         self.source.drain(source_ends, self.index.source)
         self.destination.drain(destination_ends, self.index.destination)
         parts = self.index.check(offsets)
@@ -304,7 +306,7 @@ class Oracle:
         if kind == 'fault-injected':
             self.windows[command['window']].setdefault('injections', []).append(
                 dict(at=time.time(), kind=command['kind'], target=command['target'], observation=command['observation']))
-            self.sample()
+            self.sample(notify_snapshot=command.get('notify_snapshot', False))
         elif kind == 'fault-healed':
             window = self.windows[command['window']]
             window.update(healed_at=time.time(), heal_observation=command['observation'])

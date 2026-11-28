@@ -255,7 +255,11 @@ func TestReplicatedZombieWorker(t *testing.T) {
 	}
 	require.NoError(t, err)
 	require.Len(t, injection.Event.Targets, 1)
-	oracle.injected(t, window, "timeout", injection.Event, "owned worker1 coordinator upstream drops packets without immediate TCP close")
+	// Once the observer has captured saved offsets and both topic ends, it can
+	// verify those records while we check ownership with the route still cut.
+	snapshot := oracle.command(t, map[string]any{"command": "fault-injected", "window": window, "kind": "timeout",
+		"target": injection.Event, "observation": "owned worker1 coordinator upstream drops packets without immediate TCP close", "notify_snapshot": true})
+	require.Equal(t, true, snapshot["snapshot_captured"])
 	waitReplicated(ctx, t, "expired worker1 member and complete peer ownership", publisher, workers, state.transferReady)
 	aliveTransfer := []bool{!workers[0].finished(), !workers[1].finished()}
 	waitReplicated(ctx, t, "accepted peer progress while worker1 coordinator route remains cut", publisher, workers,
@@ -265,6 +269,7 @@ func TestReplicatedZombieWorker(t *testing.T) {
 	require.Equal(t, []bool{true, true}, aliveBeforeHeal, "both workers must live through accepted peer progress before heal")
 	healStarted := time.Now().UTC()
 	require.NoError(t, injection.Heal(ctx))
+	require.Empty(t, oracle.response(t), "complete the independent check of the pre-heal snapshot")
 	oracle.healed(t, window, "original resolved coordinator route restored after independently observed expiry and peer assignment")
 	atHeal := publisher.snapshot()
 	// A rejected late periodic save is intentionally fatal to worker1. Its
