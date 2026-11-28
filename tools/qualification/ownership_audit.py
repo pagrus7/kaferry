@@ -208,6 +208,8 @@ def _validate(directory, identity=None):
     if len(windows) != 1 or len(windows[0]['injections']) != 1:
         raise ValueError('ownership proof requires exactly one fully observed coordinator blackhole')
     window = windows[0]
+    if window['healed_at'] != stamp(case['fault']['heal']):
+        raise ValueError('ownership observer heal time differs from the fixture route restoration')
     injected = window['injections'][0]
     actual = injected['target']
     mutations = case['fault'].get('mutations', [])
@@ -225,7 +227,6 @@ def _validate(directory, identity=None):
     if (window['target'] != case['fault']['role'] or injected['kind'] != 'timeout' or
             any(actual[key] != case['fault'][key] for key in ('role', 'fault', 'targets', 'start')) or
             not window['started_at'] <= stamp(case['fault']['start']) <= injected['at'] <= stamp(transfer['finished']) or
-            stamp(case['fault']['heal']) > window['healed_at'] or
             window['timeout_basis'] != {'session.timeout.ms': 6, 'socket.timeout.ms': 8, 'progress_save_timeout': 10,
                                         'delivery_timeout': 2, 'shutdown_timeout': 5} or
             window['recovery_seconds'] != 31):

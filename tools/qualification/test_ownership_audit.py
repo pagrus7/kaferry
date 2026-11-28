@@ -98,7 +98,7 @@ class OwnershipAuditTest(unittest.TestCase):
                 peak_uncommitted_records=20, record_cap=1024, peak_uncommitted_bytes=1000, byte_cap=134217728,
                 pid=10+i, exit_code=0, started_at=when(3+i), stopped_at=when(31+i)) for i in range(2)],
             safety_case=dict(observations='case.json', sha256=hashlib.sha256(b'{}\n').hexdigest()))
-        self.safety['fault_events'] = [dict(started_at=9, healed_at=21.1, recovery_seconds=31,
+        self.safety['fault_events'] = [dict(started_at=9, healed_at=21, recovery_seconds=31,
             timeout_basis={'session.timeout.ms': 6, 'socket.timeout.ms': 8, 'progress_save_timeout': 10, 'delivery_timeout': 2, 'shutdown_timeout': 5},
             target=self.case['fault']['role'], injections=[dict(at=10.1, kind='timeout', target={
                 key: self.case['fault'][key] for key in ('role', 'fault', 'targets', 'start')})])]
@@ -156,6 +156,13 @@ class OwnershipAuditTest(unittest.TestCase):
                 self.case['publishing']['max_acknowledgement_gap_seconds'] = gap
                 with self.assertRaisesRegex(ValueError, 'steady-publishing'):
                     self.validate()
+
+    def test_observer_reply_cannot_postpone_the_recovery_window(self):
+        # Given a route restored at 21 with the observer's reply delivered later.
+        self.safety['fault_events'][0]['healed_at'] = 33.86
+        # When audited, then a recovery interval anchored to the late reply fails.
+        with self.assertRaisesRegex(ValueError, 'heal time differs'):
+            self.validate()
 
     def test_expiry_window_requires_causal_delay_but_allows_delayed_completion(self):
         # Given expiry at 17s, a six-second session and one-second heartbeat.
