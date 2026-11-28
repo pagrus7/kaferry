@@ -269,7 +269,9 @@ class Oracle:
             self.emit(dict(kind='unavailable', started_at=started, finished_at=time.time(), error=str(error)))
             self.last_sample = time.monotonic()
             return False
+        capture = {}
         if notify_snapshot:
+            capture['snapshot_captured_at'] = time.time()
             print(json.dumps(dict(snapshot_captured=True)), flush=True)
         self.source.drain(source_ends, self.index.source)
         self.destination.drain(destination_ends, self.index.destination)
@@ -280,7 +282,7 @@ class Oracle:
                        source_ends=source_ends, destination_ends=destination_ends,
                        saved_observed_at=saved_observed_at,
                        destination_snapshot_started_at=destination_snapshot_started_at,
-                       destination_snapshot_finished_at=destination_snapshot_finished_at))
+                       destination_snapshot_finished_at=destination_snapshot_finished_at, **capture))
         now = time.time()
         for window in self.windows:
             if (window.get('recovery_until') is not None and destination_snapshot_started_at >= window['recovery_until']
@@ -309,7 +311,7 @@ class Oracle:
             self.sample(notify_snapshot=command.get('notify_snapshot', False))
         elif kind == 'fault-healed':
             window = self.windows[command['window']]
-            window.update(healed_at=time.time(), heal_observation=command['observation'])
+            window.update(healed_at=command.get('healed_at', time.time()), heal_observation=command['observation'])
             window['recovery_until'] = window['healed_at'] + window['recovery_seconds']
             self.sample()
         elif kind == 'sample':

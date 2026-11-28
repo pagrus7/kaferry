@@ -270,7 +270,8 @@ func TestReplicatedZombieWorker(t *testing.T) {
 	healStarted := time.Now().UTC()
 	require.NoError(t, injection.Heal(ctx))
 	require.Empty(t, oracle.response(t), "complete the independent check of the pre-heal snapshot")
-	oracle.healed(t, window, "original resolved coordinator route restored after independently observed expiry and peer assignment")
+	oracle.command(t, map[string]any{"command": "fault-healed", "window": window, "healed_at": float64(injection.Event.Heal.UnixMicro()) / 1e6,
+		"observation": "original resolved coordinator route restored after independently observed expiry and peer assignment"})
 	atHeal := publisher.snapshot()
 	// A rejected late periodic save is intentionally fatal to worker1. Its
 	// exit is accepted only by the final independent positive fencing audit.

@@ -149,8 +149,8 @@ class FaultOracleTest(unittest.TestCase):
                 recovery_seconds=recovery, timeout_basis=oracle.timeout_basis, observation='prefix 1'))['window']
         with patch('tools.qualification.fault_oracle.time.time', return_value=11):
             oracle.command(dict(command='fault-injected', window=window, kind='kill', target=dict(worker='fixture'), observation='process exited'))
-        with patch('tools.qualification.fault_oracle.time.time', return_value=12):
-            oracle.command(dict(command='fault-healed', window=window, observation='replacement owns partition 0'))
+        with patch('tools.qualification.fault_oracle.time.time', return_value=15):
+            oracle.command(dict(command='fault-healed', window=window, healed_at=12, observation='replacement owns partition 0'))
         with patch('tools.qualification.fault_oracle.time.time', return_value=13+recovery):
             oracle.command(dict(command='finish', writers_stopped=True,
                 writer_observations=[dict(pid=1, exit_code=1, observation='process exited')]))
@@ -169,6 +169,30 @@ class FaultOracleTest(unittest.TestCase):
             self.assertEqual(52, case['writers_stopped_at'])
             self.assertEqual(5, case['safety']['partitions'][0]['samples'])
             self.assertEqual((10, 52), (case['safety']['first_observed_at'], case['safety']['last_observed_at']))
+
+    def test_delayed_verification_counts_only_offsets_captured_before_restore(self):
+        # Given a route restored at 12 and a sample verified at 14, before the observer receives the heal at 15.
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.complete_case(Path(directory))
+            case = json.loads(path.read_text())
+            samples = path.parent/'samples.jsonl'
+            rows = [json.loads(line) for line in samples.read_text().splitlines()]
+            injected = rows[1]
+            injected['finished_at'] = 14
+            for captured in (11, 13):
+                with self.subTest(captured=captured):
+                    # When the observer fixes the ends on either side of restoration, then only the earlier cut qualifies.
+                    injected['snapshot_captured_at'] = captured
+                    samples.write_text(''.join(json.dumps(row)+'\n' for row in rows))
+                    case['safety']['sha256'] = checksum(samples)
+                    path.write_text(json.dumps(case))
+                    if captured == 11:
+                        result = validate_case(path)
+                        self.assertEqual(51, result['fault_events'][0]['recovery_until'])
+                        self.assertEqual(1, result['safety']['phase_observations'][0]['fault'])
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'lacks healthy baseline, fault, recovery'):
+                            validate_case(path)
 
     def test_exact_registered_budgets_are_required_even_when_the_sum_is_consistent(self):
         # Given a valid recovery/kill receipt with its configured 6+30+3 seconds.
