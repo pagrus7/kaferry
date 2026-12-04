@@ -9,6 +9,7 @@ import (
 
 	core "github.com/pagrus7/kaferry/src/internal/copy"
 	"github.com/pagrus7/kaferry/src/internal/plan"
+	"github.com/pagrus7/kaferry/src/internal/sql"
 	"github.com/stretchr/testify/require"
 )
 
@@ -99,6 +100,53 @@ func TestPositioningBatchesTimeLookupsAndUsesCommittedEndForNoMatch(t *testing.T
 	require.Same(t, ctx, times.ctx)
 	require.Equal(t, map[int32]int64{0: 10, 2: 10}, times.requests)
 	require.Equal(t, []offsetCall{{EarliestOffset, false}, {LatestOffset, false}, {LatestOffset, true}}, offsets.calls)
+}
+
+//kaferry:guarantee start
+//kaferry:guarantee completion.offset-end
+func TestTimestampNoMatchUsesReadableEndBeforeNewRecords(t *testing.T) {
+	for _, tc := range []struct {
+		name, options string
+		end           *int64
+	}{
+		{name: "bounded", end: new(int64(100))},
+		{name: "follow", options: " WITH (FOLLOW = ON)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a fresh timestamp-filtered copy and a readable end of 100.
+			query := "WITH CONNECTION default AS ('bootstrap.servers'='localhost:9092') " +
+				"INSERT INTO TOPIC 'output' SELECT * FROM TOPIC 'input'" + tc.options +
+				" WHERE RECORD_TIMESTAMP >= TIMESTAMP '1970-01-01T00:00:01Z'"
+			statement, err := sql.NewParser().Parse(query)
+			require.NoError(t, err)
+			p, err := plan.NewPlanner(nil).Build(statement, nil)
+			require.NoError(t, err)
+			offsets := &countingOffsets{high: 100, stable: 100}
+			times := timeReaderFunc(func(_ context.Context, stamps map[int32]int64) (map[int32]int64, error) {
+				require.Equal(t, map[int32]int64{0: 1000}, stamps)
+				// After the lookup finds no match, a qualifying record at 100 becomes readable.
+				offsets.high, offsets.stable = 101, 101
+				return map[int32]int64{0: -1}, nil
+			})
+			positioner := NewPositionerFactory(core.RealClock{}, quietLogger(), NewOffsetLookupFactory()).New(offsets, times, p, "fp", "id")
+
+			// When Kaferry locates the assignment.
+			located, err := positioner.Locate(t.Context(), []int32{0}, nil)
+
+			// Then the bounded copy ends at its earlier snapshot, and FOLLOW can read offset 100.
+			require.NoError(t, err)
+			require.Len(t, located.Assignments, 1)
+			cursor := located.Assignments[0].Cursor
+			require.EqualValues(t, 100, cursor.Position)
+			require.Equal(t, tc.end, cursor.End)
+		})
+	}
+}
+
+type timeReaderFunc func(context.Context, map[int32]int64) (map[int32]int64, error)
+
+func (f timeReaderFunc) OffsetsForTimes(ctx context.Context, stamps map[int32]int64) (map[int32]int64, error) {
+	return f(ctx, stamps)
 }
 
 func TestReusedPositionerDoesNotRepeatAnEarlierEndLookup(t *testing.T) {

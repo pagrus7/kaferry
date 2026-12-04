@@ -34,7 +34,7 @@ func (p *positioner) resolveOffsetRanges(ctx context.Context, assignments []core
 
 func (p *positioner) offsetEndLookups(assignments []core.Assignment, saved map[int32]SavedProgress, ends map[int32]int64) ([]int32, error) {
 	var latest []int32
-	// A timestamp start with no match and the end share a readable-end sample.
+	// Reuse any readable-end sample taken while resolving the start position.
 	for _, a := range assignments {
 		id := a.Cursor.Partition
 		r := p.plan.OffsetRange(id)

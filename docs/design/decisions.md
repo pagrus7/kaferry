@@ -44,7 +44,7 @@ Kafka reads committed records. A numeric or saved end above the current readable
 
 Eligible added partitions use the startup assignment path. Kaferry validates identity and layout, loads saved progress, resolves missing positions and saves initial state before exposing input. Exited workers do not discover additions.
 
-All explicit broker position queries use the injected `OffsetLookup`: earliest retained, readable end, replicated end, or earliest retained match at/after a requested timestamp. The timestamp request includes partition and Unix milliseconds. No match is distinct from an unknown partition, failed request or missing response. Timestamp lower bounds can use this lookup; an upper timestamp lookup alone is not a safe end because later offsets can have earlier timestamps.
+All explicit broker position queries use the injected `OffsetLookup`: earliest retained, readable end, replicated end, or earliest retained match at/after a requested timestamp. For fresh timestamp starts, the positioner samples the readable end first and reuses it to resolve any offset end and as the fallback when the timestamp lookup finds no match. The timestamp request includes partition and Unix milliseconds. No match is distinct from an unknown partition, failed request or missing response. Timestamp lower bounds can use this lookup; an upper timestamp lookup alone is not a safe end because later offsets can have earlier timestamps.
 
 Stop logs identify reason, partition and position. Timestamp stops identify the trigger and flag it if more than one minute ahead of the local clock. Inspection previews unsaved offset ends and reports saved ends; it never saves a boundary or validates source-order and clock assumptions.
 
