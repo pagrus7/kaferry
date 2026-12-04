@@ -104,19 +104,22 @@ func TestPositioningBatchesTimeLookupsAndUsesCommittedEndForNoMatch(t *testing.T
 
 //kaferry:guarantee start
 //kaferry:guarantee completion.offset-end
-func TestTimestampNoMatchUsesReadableEndBeforeNewRecords(t *testing.T) {
+func TestTimestampStartUsesReadableEndBeforeLookup(t *testing.T) {
 	for _, tc := range []struct {
-		name, options string
-		end           *int64
+		name, options, offsetBound string
+		match                      int64
+		end                        *int64
 	}{
-		{name: "bounded", end: new(int64(100))},
-		{name: "follow", options: " WITH (FOLLOW = ON)"},
+		{name: "bounded no match", match: -1, end: new(int64(100))},
+		{name: "bounded match after snapshot", match: 100, end: new(int64(100))},
+		{name: "follow no match", options: " WITH (FOLLOW = ON)", match: -1},
+		{name: "numeric end becomes readable", offsetBound: " AND RECORD_OFFSET < 101", match: -1, end: new(int64(101))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Given a fresh timestamp-filtered copy and a readable end of 100.
 			query := "WITH CONNECTION default AS ('bootstrap.servers'='localhost:9092') " +
 				"INSERT INTO TOPIC 'output' SELECT * FROM TOPIC 'input'" + tc.options +
-				" WHERE RECORD_TIMESTAMP >= TIMESTAMP '1970-01-01T00:00:01Z'"
+				" WHERE RECORD_TIMESTAMP >= TIMESTAMP '1970-01-01T00:00:01Z'" + tc.offsetBound
 			statement, err := sql.NewParser().Parse(query)
 			require.NoError(t, err)
 			p, err := plan.NewPlanner(nil).Build(statement, nil)
@@ -124,16 +127,16 @@ func TestTimestampNoMatchUsesReadableEndBeforeNewRecords(t *testing.T) {
 			offsets := &countingOffsets{high: 100, stable: 100}
 			times := timeReaderFunc(func(_ context.Context, stamps map[int32]int64) (map[int32]int64, error) {
 				require.Equal(t, map[int32]int64{0: 1000}, stamps)
-				// After the lookup finds no match, a qualifying record at 100 becomes readable.
+				// A record at 100 becomes readable before the caller receives the lookup result.
 				offsets.high, offsets.stable = 101, 101
-				return map[int32]int64{0: -1}, nil
+				return map[int32]int64{0: tc.match}, nil
 			})
 			positioner := NewPositionerFactory(core.RealClock{}, quietLogger(), NewOffsetLookupFactory()).New(offsets, times, p, "fp", "id")
 
 			// When Kaferry locates the assignment.
 			located, err := positioner.Locate(t.Context(), []int32{0}, nil)
 
-			// Then the bounded copy ends at its earlier snapshot, and FOLLOW can read offset 100.
+			// Then LATEST ends at the snapshot, while FOLLOW and the numeric range can read offset 100.
 			require.NoError(t, err)
 			require.Len(t, located.Assignments, 1)
 			cursor := located.Assignments[0].Cursor

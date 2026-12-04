@@ -95,7 +95,7 @@ Common rejected forms include `PARTITION IN ()` (empty list), `OPTIONS (GROUP = 
 ## How a copy ends
 
 - **Kafka readable end.** By default, or with `RECORD_OFFSET < LATEST`, Kaferry saves each partition's exclusive readable end on first assignment and reuses it on resume. For a fresh start with a positive lower timestamp bound, Kaferry samples that end before looking up the start offset. Later appends are outside the saved end. An open transaction can hold the readable end below records already written. Each partition captures its end independently.
-- **Kafka numeric end.** An explicit upper offset sets the end for that partition. The exclusive end must be within retained, readable positions on first assignment. With either Kafka end, a timestamp lookup with no match or a timestamp-derived start at or beyond the end yields an empty copy for that partition.
+- **Kafka numeric end.** An explicit upper offset sets the end for that partition. The exclusive end must be within retained, readable positions on first assignment. Kaferry rechecks a requested end that was beyond the readable end before a timestamp lookup. With either Kafka end, a start at or beyond the end yields an empty copy for that partition.
 - **Earlier timestamp stop.** Timestamp bounds normally filter records throughout the offset range. On Kafka, `MAX_OUT_OF_ORDER` requires an upper timestamp bound and a `LATEST` end. A partition stops at its offset end or before the first visible record stamped strictly after the resolved exclusive upper bound plus the allowance, whichever comes first. A later in-range record can be missed if timestamps move backwards by more than the allowance. [Historical scan example](usage.md#shorten-a-historical-scan).
 - **Following.** `FOLLOW = ON` keeps reading new Kafka records until interrupted or capped. It accepts partition filters and lower bounds. Remove upper bounds to follow.
 - **Archive replay.** The end is the pinned completed-file selection's EOF, including with `< LATEST`. A numeric end can finish an original source partition early. Timestamp bounds filter records during replay. New files enter only a fresh selection.
@@ -155,7 +155,7 @@ Source properties follow `FROM`; sink properties follow `INSERT INTO`. Unknown o
 | `FOLLOW` | `OFF` | Set `ON` to [follow new records](#how-a-copy-ends) |
 | `MAX_OUT_OF_ORDER` | `OFF` | Set a timestamp allowance to [stop a scan early](#how-a-copy-ends) |
 
-For timestamp filters without saved progress, a positive lower bound starts at Kafka’s first matching offset. A non-positive or absent lower bound starts at the earliest retained offset. A `FOLLOW` partition with no timestamp match starts at the readable end sampled before the timestamp lookup.
+For timestamp filters without saved progress, Kaferry looks up Kafka’s first matching offset for a positive lower bound. If Kafka finds no match, Kaferry uses the readable end sampled before the lookup. A non-positive or absent lower bound starts at the earliest retained offset. Offset bounds can further restrict the range.
 
 Explicit group names must be nonblank. Quoted `GROUP = 'ONE_OFF'` is an ordinary named group. Omitting `GROUP` generates and logs a fresh `kaferry-<hex>` group each run. Quote that logged name to resume. Use the same named group for cooperating Kafka workers; unnamed runs copy independently.
 
