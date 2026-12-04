@@ -47,7 +47,7 @@ func (s State) validate() error {
 }
 
 func (s State) validateStop() error {
-	if s.Stop != nil && (s.Stop.At != s.Position || s.Stop.Reason != "worker_record_cap" && s.Stop.Reason != "eof" || s.Stop.Reason == "eof" && !s.Complete) {
+	if s.Stop != nil && (s.Stop.At != s.Position || s.Stop.Reason != core.StopWorkerRecordCap && s.Stop.Reason != core.StopEOF || s.Stop.Reason == core.StopEOF && !s.Complete) {
 		return errors.New("invalid replay stop")
 	}
 	return nil

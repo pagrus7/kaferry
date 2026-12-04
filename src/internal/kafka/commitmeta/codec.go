@@ -138,11 +138,11 @@ func validStop(stop *core.Stop, end *int64) bool {
 		return false
 	}
 	switch stop.Reason {
-	case "worker_record_cap":
+	case core.StopWorkerRecordCap:
 		return end == nil || stop.At <= *end
-	case "tip":
+	case core.StopTip:
 		return end != nil && stop.At == *end
-	case "timestamp":
+	case core.StopTimestamp:
 		return end != nil && stop.At < *end
 	default:
 		return false

@@ -151,7 +151,7 @@ func (r *runtime) observeSnapshot(observer metric.Observer, counters []metric.In
 	for i, value := range current {
 		observer.ObserveInt64(gauges[i], value)
 	}
-	for i, reason := range []string{"timestamp", "tip", "eof", "worker_record_cap"} {
+	for i, reason := range []string{copy.StopTimestamp, copy.StopTip, copy.StopEOF, copy.StopWorkerRecordCap} {
 		value := [...]int64{s.TimestampStops, s.TipStops, s.EOFStops, s.WorkerRecordStops}[i]
 		observer.ObserveInt64(gauges[5], value, metric.WithAttributes(attribute.String("reason", reason)))
 	}

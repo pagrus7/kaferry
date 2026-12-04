@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/pagrus7/kaferry/src/internal/plan"
+	"github.com/pagrus7/kaferry/src/internal/sql"
 )
 
 type submission struct {
@@ -171,9 +172,9 @@ func (r *Runner) advance(ctx context.Context) error {
 	}
 	for id, p := range r.partitions {
 		if p.stop == nil && p.reachedHigh(p.position) {
-			p.stop = &Stop{Reason: "tip", At: p.position}
+			p.stop = &Stop{Reason: StopTip, At: p.position}
 			r.tipStops++
-			r.log.Info("partition stopped", "reason", "tip", "partition", id, "position", p.position)
+			r.log.Info("partition stopped", "reason", StopTip, "partition", id, "position", p.position)
 		}
 	}
 	return nil
@@ -247,7 +248,7 @@ func (r *Runner) input(ctx context.Context, input Input) error {
 	return r.submitPending(ctx)
 }
 func (r *Runner) stopAtTimestamp(p *partition, input Input) (bool, error) {
-	if r.plan.Source.Kind != "TOPIC" {
+	if r.plan.Source.Kind != sql.KindTopic {
 		return false, nil
 	}
 	if !r.plan.TimestampStopEnabled() {
@@ -260,9 +261,9 @@ func (r *Runner) stopAtTimestamp(p *partition, input Input) (bool, error) {
 	if err := r.tracker.Advance(input.Cursor); err != nil {
 		return false, err
 	}
-	p.stop = &Stop{Reason: "timestamp", At: input.Cursor.Position}
+	p.stop = &Stop{Reason: StopTimestamp, At: input.Cursor.Position}
 	r.timestampStops++
-	r.log.Info("partition stopped", "reason", "timestamp", "partition", input.Cursor.Partition, "position", input.Cursor.Position, "timestamp", *input.Record.TimestampMS, "upper", *p.window.Upper, "past_upper_ms", *input.Record.TimestampMS-*p.window.Upper, "future_dated", *input.Record.TimestampMS > r.clock.Now().Add(time.Minute).UnixMilli())
+	r.log.Info("partition stopped", "reason", StopTimestamp, "partition", input.Cursor.Partition, "position", input.Cursor.Position, "timestamp", *input.Record.TimestampMS, "upper", *p.window.Upper, "past_upper_ms", *input.Record.TimestampMS-*p.window.Upper, "future_dated", *input.Record.TimestampMS > r.clock.Now().Add(time.Minute).UnixMilli())
 	return true, nil
 }
 
@@ -376,7 +377,7 @@ func (r *Runner) eof(cursor Cursor) error {
 	if err != nil {
 		return err
 	}
-	p.reachedTip(cursor.Position, r.plan.Source.Kind == "ARCHIVE")
+	p.reachedTip(cursor.Position, r.plan.Source.Kind == sql.KindArchive)
 
 	return nil
 }

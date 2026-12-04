@@ -36,8 +36,6 @@ type Source interface {
 	Poll(context.Context, time.Duration) (Event, error)
 	// Pause suppresses input for this partition until resumed, while retaining ownership.
 	Pause(int32, bool) error
-	// HighWatermark returns Kafka's replicated end; archive sources do not support it.
-
 	Close() error
 }
 

@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"github.com/pagrus7/kaferry/src/internal/inspect"
+	"github.com/pagrus7/kaferry/src/internal/sql"
 )
 
 func renderStatus(output io.Writer, r inspect.StatusReport, asJSON bool) error {
@@ -21,12 +22,12 @@ func renderStatus(output io.Writer, r inspect.StatusReport, asJSON bool) error {
 	renderEndpoint(&b, "Destination", r.Destination)
 	fmt.Fprintln(&b, "\nSaved progress")
 	unit := "offset"
-	if r.Source.Kind == "ARCHIVE" {
+	if r.Source.Kind == sql.KindArchive {
 		unit = "input records"
 	}
 	for _, p := range r.Partitions[:min(8, len(r.Partitions))] {
 		label := fmt.Sprintf("Partition %d", p.ID)
-		if r.Source.Kind == "ARCHIVE" {
+		if r.Source.Kind == sql.KindArchive {
 			label = "Replay"
 		}
 		if p.Position == nil {

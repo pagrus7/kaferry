@@ -62,7 +62,7 @@ func (p *Plan) applyOption(option sql.Option) error {
 		}
 		p.Start = option.Value
 	case "FOLLOW":
-		if p.Source.Kind != "TOPIC" {
+		if p.Source.Kind != sql.KindTopic {
 			return sql.At(option.Position, fmt.Errorf("FOLLOW requires a topic source; remove FOLLOW"))
 		}
 		if option.Value != "ON" && option.Value != "OFF" {
@@ -93,7 +93,7 @@ func (p *Plan) groupOption(option sql.Option) error {
 }
 
 func (p *Plan) disorderOption(option sql.Option) error {
-	if p.Source.Kind != "TOPIC" {
+	if p.Source.Kind != sql.KindTopic {
 		return sql.At(option.Position, fmt.Errorf("MAX_OUT_OF_ORDER requires a topic source; remove MAX_OUT_OF_ORDER"))
 	}
 	if p.Window.Upper == nil {
@@ -127,7 +127,7 @@ func (p *Plan) policyOption(option sql.Option) error {
 		}
 		p.Policies.MissingTimestamp = option.Value
 	case "ON_REJECTED_TIMESTAMP":
-		if p.Destination.Kind != "TOPIC" {
+		if p.Destination.Kind != sql.KindTopic {
 			return sql.At(option.Position, fmt.Errorf("ON_REJECTED_TIMESTAMP requires a topic destination"))
 		}
 		p.Policies.RejectedTimestamp = option.Value

@@ -38,6 +38,14 @@ func (r Record) Size() int64 {
 	return n
 }
 
+// Stop reasons are persisted in Kafka commit metadata and archive replay checkpoints.
+const (
+	StopTip             = "tip"
+	StopTimestamp       = "timestamp"
+	StopWorkerRecordCap = "worker_record_cap"
+	StopEOF             = "eof"
+)
+
 // Stop records the source position where a partition reached its stopping rule.
 type Stop struct {
 	Reason string `json:"reason"`

@@ -41,7 +41,7 @@ func (p *Planner) Build(statement sql.Statement, profiles Profiles) (Plan, error
 	if err = plan.offsetCriteria(statement); err != nil {
 		return Plan{}, err
 	}
-	if plan.Destination.Kind == "TOPIC" {
+	if plan.Destination.Kind == sql.KindTopic {
 		plan.Destination.Partitioning = Preserve
 	}
 	if err = plan.Destination.destinationOptions(statement.Destination.Options); err != nil {
@@ -121,7 +121,7 @@ func (p Plan) Fingerprint(sourceClusterID, destinationClusterID, destinationTopi
 	if err != nil {
 		return "", err
 	}
-	if source.Kind == "TOPIC" && source == destination {
+	if source.Kind == fingerprintTopic && source == destination {
 		return "", fmt.Errorf("source and destination are the same Kafka topic")
 	}
 	canonical := fingerprintQuery{
@@ -140,6 +140,12 @@ func (p Plan) Fingerprint(sourceClusterID, destinationClusterID, destinationTopi
 	return hex.EncodeToString(digest[:]), nil
 }
 
+// These identifiers are part of the persisted query fingerprint.
+const (
+	fingerprintFile  = "FILE"
+	fingerprintTopic = "TOPIC"
+)
+
 type fingerprintEndpoint struct {
 	Kind      string
 	Format    string `json:",omitempty"`
@@ -148,14 +154,13 @@ type fingerprintEndpoint struct {
 }
 
 func endpointIdentity(endpoint Endpoint, clusterID string) (fingerprintEndpoint, error) {
-	if endpoint.Kind == "ARCHIVE" {
-		// FILE is the fixed wire identifier in saved query fingerprints.
-		return fingerprintEndpoint{Kind: "FILE", Format: endpoint.Format}, nil
+	if endpoint.Kind == sql.KindArchive {
+		return fingerprintEndpoint{Kind: fingerprintFile, Format: endpoint.Format}, nil
 	}
 	if clusterID == "" {
 		return fingerprintEndpoint{}, fmt.Errorf("kafka fingerprint requires verified cluster IDs")
 	}
-	return fingerprintEndpoint{Kind: "TOPIC", ClusterID: clusterID, Topic: endpoint.Name}, nil
+	return fingerprintEndpoint{Kind: fingerprintTopic, ClusterID: clusterID, Topic: endpoint.Name}, nil
 }
 
 type fingerprintQuery struct {
@@ -172,10 +177,10 @@ type fingerprintQuery struct {
 }
 
 func (p Plan) validateFingerprintDestination(destinationTopicID string) error {
-	if p.Destination.Kind == "TOPIC" && destinationTopicID == "" {
+	if p.Destination.Kind == sql.KindTopic && destinationTopicID == "" {
 		return fmt.Errorf("kafka fingerprint requires a verified destination topic ID")
 	}
-	if p.Destination.Kind == "ARCHIVE" && destinationTopicID != "" {
+	if p.Destination.Kind == sql.KindArchive && destinationTopicID != "" {
 		return fmt.Errorf("archive destination cannot have a Kafka topic ID")
 	}
 	if p.Destination.Partitioning != "" && p.Destination.Partitioning != Preserve && p.Destination.Partitioning != Key {
@@ -212,7 +217,7 @@ func (p *Planner) inlineProperties(values map[string]string, properties []sql.Pr
 }
 
 func (p *Plan) resolveEnd(s sql.Statement) error {
-	if p.Source.Kind != "TOPIC" {
+	if p.Source.Kind != sql.KindTopic {
 		return nil
 	}
 	if p.Follow {
@@ -239,7 +244,7 @@ func (p *Plan) resolveEnd(s sql.Statement) error {
 }
 
 func (p *Plan) resolveStartRule(statement sql.Statement) error {
-	if p.Source.Kind == "TOPIC" {
+	if p.Source.Kind == sql.KindTopic {
 		if len(statement.Bounds) == 0 && p.Start == "" {
 			p.Start = "EARLIEST"
 		}

@@ -13,7 +13,7 @@ func (r *Runner) finishWorkerStop(ctx context.Context) error {
 	if err == nil {
 		for id, p := range r.partitions {
 			if p.stop == nil {
-				p.stop = &Stop{Reason: "worker_record_cap", At: r.tracker.Confirmed(id).Position}
+				p.stop = &Stop{Reason: StopWorkerRecordCap, At: r.tracker.Confirmed(id).Position}
 			}
 		}
 	}

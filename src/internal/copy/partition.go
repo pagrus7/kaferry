@@ -27,6 +27,6 @@ func (p *partition) pastTimestamp(stamp *int64, disorder int64) (bool, error) {
 func (p *partition) reachedTip(position int64, fileSource bool) {
 	p.position = position
 	if fileSource {
-		p.stop = &Stop{Reason: "eof", At: position}
+		p.stop = &Stop{Reason: StopEOF, At: position}
 	}
 }

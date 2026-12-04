@@ -13,13 +13,14 @@ import (
 	core "github.com/pagrus7/kaferry/src/internal/copy"
 	"github.com/pagrus7/kaferry/src/internal/kafka"
 	"github.com/pagrus7/kaferry/src/internal/plan"
+	"github.com/pagrus7/kaferry/src/internal/sql"
 )
 
 var stopDescriptions = map[string]string{
-	"timestamp":         "timestamp disorder threshold reached",
-	"tip":               "saved partition end reached",
-	"eof":               "file selection completed",
-	"worker_record_cap": "worker record threshold reached",
+	core.StopTimestamp:       "timestamp disorder threshold reached",
+	core.StopTip:             "saved partition end reached",
+	core.StopEOF:             "file selection completed",
+	core.StopWorkerRecordCap: "worker record threshold reached",
 }
 
 // StopDescription describes a reason validated by the progress reader.
@@ -88,7 +89,7 @@ func (r StatusReport) ExitCode() int {
 
 func (s *Service) Status(ctx context.Context, p plan.Plan, limits config.Worker, stop core.StopObserver) (report StatusReport, result error) {
 	report = StatusReport{Version: 3, Group: p.Group, Partitions: []SavedPartition{}, Activity: "not checked for files"}
-	if p.Source.Kind == "TOPIC" {
+	if p.Source.Kind == sql.KindTopic {
 		report.Activity = "group check did not finish"
 	}
 	if p.OneOff {
@@ -276,9 +277,9 @@ func (r *StatusReport) classify() {
 	default:
 		r.Verdict = verdictComplete
 		switch {
-		case reasons["worker_record_cap"]:
+		case reasons[core.StopWorkerRecordCap]:
 			r.Verdict = verdictLimitReached
-		case reasons["timestamp"]:
+		case reasons[core.StopTimestamp]:
 			r.Verdict = verdictTimestampComplete
 		}
 		var descriptions []string
