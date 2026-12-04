@@ -7,10 +7,30 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestHarnessReplicatedAuditRejectsOversizedReadAfterDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Given a broker read that returns more than the evidence limit after the poll expires.
+		audit := &replicatedAudit{targets: readinessTargets()[2:]}
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		run := func(ctx context.Context, _ ...string) ([]byte, error) {
+			<-ctx.Done()
+			return make([]byte, auditCaptureLimit+1), ctx.Err()
+		}
+
+		// When the audit checks readiness, then the size violation still fails the check.
+		_, ready, err := audit.ready(ctx, run, "worker", "group", "member", []int32{0, 1}, nil, time.Time{})
+		require.False(t, ready)
+		require.ErrorContains(t, err, "broker request audit exceeds bounded evidence size")
+		require.ErrorContains(t, err, "broker=3")
+	})
+}
 
 func TestHarnessReplicatedAuditReadinessRejectsIncompleteBrokerReads(t *testing.T) {
 	// Given complete positive observations on one broker, another broker's
