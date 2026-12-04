@@ -36,6 +36,8 @@ const receivedLogger = "org.apache.kafka.network.Request"
 // The ceiling covers the job timeout at the measured rate.
 const auditCaptureLimit = 64 << 20
 
+var errAuditCaptureLimit = errors.New("broker request audit exceeds bounded evidence size")
+
 var requestLogFiles = fmt.Sprintf(`
 for f in /opt/kafka/logs/kafka-request.log*; do
   test -f "$f" || continue
@@ -454,14 +456,17 @@ func auditAcceptedParts(row ownershipAuditRecord, minimum map[int32]int64) (map[
 
 // A timed-out sample cannot prove readiness. The caller polls within its
 // overall readiness deadline.
-func (a *replicatedAudit) ready(ctx context.Context, client, group, member string, owned []int32, minimum map[int32]int64, receivedAfter time.Time) (int32, bool, error) {
+func (a *replicatedAudit) ready(ctx context.Context, run faults.Command, client, group, member string, owned []int32, minimum map[int32]int64, receivedAfter time.Time) (int32, bool, error) {
 	if cause := context.Cause(ctx); cause != nil {
 		if errors.Is(cause, context.DeadlineExceeded) {
 			return 0, false, nil
 		}
 		return 0, false, cause
 	}
-	all, err := readAuditRequests(ctx, a.targets, faults.Docker)
+	all, err := readAuditRequests(ctx, a.targets, run)
+	if errors.Is(err, errAuditCaptureLimit) {
+		return 0, false, err
+	}
 	if errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
 		return 0, false, nil
 	}
@@ -489,7 +494,7 @@ func readAuditRequests(ctx context.Context, targets []faults.Target, run func(co
 				err = errors.Join(err, errors.New("broker request audit returned no bytes"))
 			}
 			if len(data) > auditCaptureLimit {
-				err = errors.Join(err, errors.New("broker request audit exceeds bounded evidence size"))
+				err = errors.Join(err, errAuditCaptureLimit)
 			}
 			cause := context.Cause(ctx)
 			err = errors.Join(err, cause)

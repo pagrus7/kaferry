@@ -91,10 +91,10 @@ func replicatedAuditRequiresPostTransferReceipt(t *testing.T) {
 	check(t, append(bytes.Clone(withPart0), part1...), true, false)
 	exponent := bytes.Replace(part1, []byte(`"totalTimeMs":31.962267`), []byte(`"totalTimeMs":3.1962267e1`), 1)
 	check(t, append(bytes.Clone(withPart0), exponent...), true, false)
-	// An expired observation cannot supply the post-transfer readiness proof.
+	// A canceled observation cannot supply the post-transfer readiness proof.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, ready, err = (&replicatedAudit{}).ready(ctx, "worker", "group", "member", []int32{0, 1}, nil, barrier)
+	_, ready, err = (&replicatedAudit{}).ready(ctx, faults.Docker, "worker", "group", "member", []int32{0, 1}, nil, barrier)
 	require.ErrorIs(t, err, context.Canceled)
 	require.False(t, ready)
 }
