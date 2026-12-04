@@ -50,7 +50,12 @@ class ScheduledTests(unittest.TestCase):
     def test_older_history_page_can_contain_the_latest_failed_rerun(self):
         env = {'EVENT': 'schedule', 'GITHUB_REPOSITORY': 'example/repo', 'GITHUB_SHA': HEAD}
         pages = [{'workflow_runs': [run(2, [], days=1)]}, {'workflow_runs': [run(1, [], days=0)]}]
-        with patch('tools.ci.scheduled.gh', side_effect=[pages, [{'jobs': [suite('fault', days=1)]}], [{'jobs': [suite('fault', 'failure', 0)]}]]) as api:
+        jobs = [[{'jobs': [suite('fault', days=1)]}], [{'jobs': [suite('fault', 'failure', 0)]}]]
+        with (
+            patch.object(scheduled, 'datetime', wraps=datetime) as clock,
+            patch.object(scheduled, 'gh', side_effect=[pages, *jobs]) as api,
+        ):
+            clock.now.return_value = NOW
             decision = scheduled.plan('qualification', 'nightly', env)[0]
             self.assertTrue(decision['run'])
             self.assertIn('retry required', decision['reason'])

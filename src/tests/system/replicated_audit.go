@@ -452,17 +452,28 @@ func auditAcceptedParts(row ownershipAuditRecord, minimum map[int32]int64) (map[
 	return accepted, nil
 }
 
+// A timed-out sample cannot prove readiness. The caller polls within its
+// overall readiness deadline.
 func (a *replicatedAudit) ready(ctx context.Context, client, group, member string, owned []int32, minimum map[int32]int64, receivedAfter time.Time) (int32, bool, error) {
-	if err := context.Cause(ctx); err != nil {
-		return 0, false, err
+	if cause := context.Cause(ctx); cause != nil {
+		if errors.Is(cause, context.DeadlineExceeded) {
+			return 0, false, nil
+		}
+		return 0, false, cause
 	}
 	all, err := readAuditRequests(ctx, a.targets, faults.Docker)
+	if errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
+		return 0, false, nil
+	}
 	if err != nil {
 		return 0, false, err
 	}
 	generation, ready, err := currentGenerationSaved(all, client, group, member, owned, minimum, receivedAfter)
-	err = errors.Join(err, context.Cause(ctx))
-	return generation, ready && err == nil, err
+	cause := context.Cause(ctx)
+	if errors.Is(cause, context.DeadlineExceeded) {
+		return generation, false, err
+	}
+	return generation, ready && err == nil && cause == nil, errors.Join(err, cause)
 }
 
 // Read every broker concurrently within the caller's existing polling context.
