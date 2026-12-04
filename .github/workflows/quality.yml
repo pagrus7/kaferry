@@ -23,11 +23,11 @@ jobs:
         with:
           go-version: '1.27.4'
           cache: true
-      - uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: go, python, actions
       - run: make build
-      - uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           output: build-results/codeql
           upload: never
@@ -45,17 +45,17 @@ jobs:
                   run['automationDetails'] = {'id': 'codeql-'+language+'/'}
               path.write_text(json.dumps(sarif))
           PYTHON
-      - uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: build-results/codeql/go.sarif
           category: codeql-go
           matrix: '{"language":"go"}'
-      - uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: build-results/codeql/python.sarif
           category: codeql-python
           matrix: '{"language":"python"}'
-      - uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: build-results/codeql/actions.sarif
           category: codeql-actions
