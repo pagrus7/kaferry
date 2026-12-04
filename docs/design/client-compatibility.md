@@ -6,7 +6,7 @@ Kafka-client and deployment constraints. See [copy examples](../usage.md#copy-be
 
 | Area | Tested configuration |
 | --- | --- |
-| Broker | Apache Kafka 3.9.2, 4.1.2, 4.2.2, 4.3.2 and 4.4.0 in KRaft mode. Full qualification tests every source and destination version pair. |
+| Broker | Apache Kafka 3.9.2, 4.1.2, 4.2.2, 4.3.2 and 4.4.0 in KRaft mode. Full qualification tests every source and destination version pair using two single-broker clusters. |
 | Runtime client | `franz-go v1.22.3`, pure Go |
 | Broker integration | Linux AMD64 (CI) and macOS ARM64 |
 | Release builds and unit tests | Linux AMD64/ARM64 and macOS AMD64/ARM64 |
@@ -15,7 +15,7 @@ Kafka-client and deployment constraints. See [copy examples](../usage.md#copy-be
 
 AWS IAM component tests cover signing and credential rotation without contacting MSK. Test other brokers, authorizers and workloads before relying on them. Fixtures use plaintext internal broker/controller listeners; encrypted internal traffic is untested.
 
-[CI](https://github.com/pagrus7/kaferry/actions/workflows/ci.yml) and [extended tests](https://github.com/pagrus7/kaferry/actions/workflows/qualification.yml) retain results for 30 days. [Matrix tiers](qualification.md#broker-and-security-matrix) · [Published compatibility reports](../releases/README.md#qualification-summary).
+[CI](https://github.com/pagrus7/kaferry/actions/workflows/ci.yml) and [extended tests](https://github.com/pagrus7/kaferry/actions/workflows/qualification.yml) retain results for 30 days. [Matrix tiers](qualification.md#broker-and-security-matrix) · [Published compatibility results](../release-results.md).
 
 ## Permissions
 
