@@ -37,6 +37,11 @@ const (
 	Key      = "KEY"
 )
 
+const (
+	KindTopic   = sql.KindTopic
+	KindArchive = sql.KindArchive
+)
+
 type Endpoint struct {
 	Kind             string
 	Name             string

@@ -41,7 +41,7 @@ func (p *Planner) Build(statement sql.Statement, profiles Profiles) (Plan, error
 	if err = plan.offsetCriteria(statement); err != nil {
 		return Plan{}, err
 	}
-	if plan.Destination.Kind == sql.KindTopic {
+	if plan.Destination.Kind == KindTopic {
 		plan.Destination.Partitioning = Preserve
 	}
 	if err = plan.Destination.destinationOptions(statement.Destination.Options); err != nil {
@@ -154,7 +154,7 @@ type fingerprintEndpoint struct {
 }
 
 func endpointIdentity(endpoint Endpoint, clusterID string) (fingerprintEndpoint, error) {
-	if endpoint.Kind == sql.KindArchive {
+	if endpoint.Kind == KindArchive {
 		return fingerprintEndpoint{Kind: fingerprintFile, Format: endpoint.Format}, nil
 	}
 	if clusterID == "" {
@@ -177,10 +177,10 @@ type fingerprintQuery struct {
 }
 
 func (p Plan) validateFingerprintDestination(destinationTopicID string) error {
-	if p.Destination.Kind == sql.KindTopic && destinationTopicID == "" {
+	if p.Destination.Kind == KindTopic && destinationTopicID == "" {
 		return fmt.Errorf("kafka fingerprint requires a verified destination topic ID")
 	}
-	if p.Destination.Kind == sql.KindArchive && destinationTopicID != "" {
+	if p.Destination.Kind == KindArchive && destinationTopicID != "" {
 		return fmt.Errorf("archive destination cannot have a Kafka topic ID")
 	}
 	if p.Destination.Partitioning != "" && p.Destination.Partitioning != Preserve && p.Destination.Partitioning != Key {
@@ -217,7 +217,7 @@ func (p *Planner) inlineProperties(values map[string]string, properties []sql.Pr
 }
 
 func (p *Plan) resolveEnd(s sql.Statement) error {
-	if p.Source.Kind != sql.KindTopic {
+	if p.Source.Kind != KindTopic {
 		return nil
 	}
 	if p.Follow {
@@ -244,7 +244,7 @@ func (p *Plan) resolveEnd(s sql.Statement) error {
 }
 
 func (p *Plan) resolveStartRule(statement sql.Statement) error {
-	if p.Source.Kind == sql.KindTopic {
+	if p.Source.Kind == KindTopic {
 		if len(statement.Bounds) == 0 && p.Start == "" {
 			p.Start = "EARLIEST"
 		}

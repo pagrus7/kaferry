@@ -38,7 +38,8 @@ func (r Record) Size() int64 {
 	return n
 }
 
-// Stop reasons are persisted in Kafka commit metadata and archive replay checkpoints.
+// Stop reasons are used in Kafka commit metadata, archive replay checkpoints,
+// the status JSON stop.reason field, and the reason attribute of kaferry.partitions.stopped.
 const (
 	StopTip             = "tip"
 	StopTimestamp       = "timestamp"

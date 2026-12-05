@@ -11,7 +11,6 @@ import (
 	"github.com/pagrus7/kaferry/src/internal/kafka"
 	"github.com/pagrus7/kaferry/src/internal/kafka/commitmeta"
 	"github.com/pagrus7/kaferry/src/internal/plan"
-	"github.com/pagrus7/kaferry/src/internal/sql"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
@@ -31,7 +30,7 @@ func NewFactory(codec commitmeta.Codec, clients Clients, positioning kafka.Posit
 // Validate checks both endpoints before the engine opens Kafka or file handles.
 func (f *Factory) Validate(p plan.Plan, limits config.Worker) error {
 	for _, endpoint := range []plan.Endpoint{p.Source, p.Destination} {
-		if endpoint.Kind != sql.KindTopic {
+		if endpoint.Kind != plan.KindTopic {
 			continue
 		}
 		s, err := parseSettings(endpoint.Properties)

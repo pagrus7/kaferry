@@ -13,7 +13,6 @@ import (
 	"github.com/pagrus7/kaferry/src/internal/kafka"
 	"github.com/pagrus7/kaferry/src/internal/observability"
 	"github.com/pagrus7/kaferry/src/internal/plan"
-	"github.com/pagrus7/kaferry/src/internal/sql"
 )
 
 type Engine interface {
@@ -178,7 +177,7 @@ type inspectedEndpoint struct {
 }
 
 func (e *runtimeEngine) inspect(ctx context.Context, endpoint plan.Endpoint, stop copy.StopObserver) (inspectedEndpoint, error) {
-	if endpoint.Kind != sql.KindTopic {
+	if endpoint.Kind != plan.KindTopic {
 		return inspectedEndpoint{}, nil
 	}
 	connection, err := e.kafka.Open(ctx, endpoint)
@@ -207,7 +206,7 @@ func (e *inspectedEndpoint) close(stop copy.StopObserver) error {
 }
 
 func (e *runtimeEngine) prepareSource(ctx context.Context, p plan.Plan, fp string, limits config.Worker, connection kafka.Connection, partitionCount int) (archiveio.Input, error) {
-	if p.Source.Kind == sql.KindArchive {
+	if p.Source.Kind == plan.KindArchive {
 		return e.archives.OpenSource(p, fp, limits, partitionCount)
 	}
 	if err := connection.CheckMembers(ctx, p.Group, kafka.GroupProtocol(p, fp)); err != nil {
@@ -222,7 +221,7 @@ func (e *runtimeEngine) prepareSource(ctx context.Context, p plan.Plan, fp strin
 }
 
 func (e *runtimeEngine) openSink(ctx context.Context, p plan.Plan, limits config.Worker, connection kafka.Connection) (copy.Sink, error) {
-	if p.Destination.Kind == sql.KindArchive {
+	if p.Destination.Kind == plan.KindArchive {
 		return e.archives.OpenOutput(p.Destination, limits)
 	}
 	return connection.Sink(ctx, limits)
@@ -237,7 +236,7 @@ func routingValidator(p plan.Plan, destination kafka.Connection) kafka.Partition
 
 func validateRouting(ctx context.Context, p plan.Plan, source, destination kafka.Connection) (int, error) {
 	var ids []int32
-	if p.Source.Kind == sql.KindTopic && (p.Partitions != nil || p.Destination.PreservesPartitions()) {
+	if p.Source.Kind == plan.KindTopic && (p.Partitions != nil || p.Destination.PreservesPartitions()) {
 		available, err := source.Partitions(ctx)
 		if err != nil {
 			return 0, err
@@ -254,7 +253,7 @@ func validateRouting(ctx context.Context, p plan.Plan, source, destination kafka
 	if err != nil {
 		return 0, err
 	}
-	if p.Source.Kind == sql.KindTopic {
+	if p.Source.Kind == plan.KindTopic {
 		if err = plan.CheckPartitions(ids, count); err != nil {
 			return 0, &kafka.Conflict{Err: err}
 		}

@@ -9,7 +9,6 @@ import (
 	core "github.com/pagrus7/kaferry/src/internal/copy"
 	"github.com/pagrus7/kaferry/src/internal/kafka"
 	"github.com/pagrus7/kaferry/src/internal/plan"
-	"github.com/pagrus7/kaferry/src/internal/sql"
 )
 
 type KafkaFactory interface {
@@ -74,7 +73,7 @@ func (s *Service) Explain(ctx context.Context, p plan.Plan, limits config.Worker
 		}
 	}
 	stop.Stage("inspecting destination archive")
-	if p.Destination.Kind == sql.KindArchive {
+	if p.Destination.Kind == plan.KindArchive {
 		info, err := s.archives.Destination(p.Destination.Name)
 		if err != nil {
 			return report, err
@@ -87,7 +86,7 @@ func (s *Service) Explain(ctx context.Context, p plan.Plan, limits config.Worker
 
 func endRule(p plan.Plan) string {
 	switch {
-	case p.Source.Kind == sql.KindArchive:
+	case p.Source.Kind == plan.KindArchive:
 		return "EOF"
 	case p.Follow:
 		return "FOLLOW"
@@ -100,7 +99,7 @@ func endRule(p plan.Plan) string {
 
 func (s *Service) open(ctx context.Context, endpoint plan.Endpoint, configuration bool, filter *plan.PartitionFilter, stop core.StopObserver) (kafka.InspectionConnection, Endpoint, error) {
 	info := Endpoint{Kind: endpoint.Kind, Name: endpoint.Name, Format: endpoint.Format, Connection: endpoint.Alias}
-	if endpoint.Kind != sql.KindTopic {
+	if endpoint.Kind != plan.KindTopic {
 		return nil, info, nil
 	}
 	connection, err := s.kafka.OpenInspection(ctx, endpoint)
@@ -143,7 +142,7 @@ func archiveSummary(info archiveio.ArchiveInspection) *ArchiveSummary {
 }
 
 func addWarnings(r *Report) {
-	if r.Destination.Kind != sql.KindTopic {
+	if r.Destination.Kind != plan.KindTopic {
 		return
 	}
 	switch r.Destination.TimestampType {

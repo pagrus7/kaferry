@@ -7,7 +7,6 @@ import (
 
 	"github.com/pagrus7/kaferry/src/internal/inspect"
 	"github.com/pagrus7/kaferry/src/internal/plan"
-	"github.com/pagrus7/kaferry/src/internal/sql"
 )
 
 type windowKey struct {
@@ -70,7 +69,7 @@ func renderWindows(output io.Writer, report inspect.Report) {
 	if len(groups) > 8 {
 		fmt.Fprintf(output, "  %d more distinct windows; see --json.\n", len(groups)-8)
 	}
-	if report.Source.Kind == sql.KindTopic && len(groups) > 0 && groups[0].window.Upper != nil {
+	if report.Source.Kind == plan.KindTopic && len(groups) > 0 && groups[0].window.Upper != nil {
 		fmt.Fprintln(output, "  Stops apply to assigned partitions; they do not prove complete coverage of the time range.")
 	}
 }

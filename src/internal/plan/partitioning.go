@@ -1,14 +1,10 @@
 package plan
 
-import (
-	"fmt"
-
-	"github.com/pagrus7/kaferry/src/internal/sql"
-)
+import "fmt"
 
 // PreservesPartitions resolves the topic destination's default routing policy.
 func (e Endpoint) PreservesPartitions() bool {
-	return e.Kind == sql.KindTopic && e.Partitioning != Key
+	return e.Kind == KindTopic && e.Partitioning != Key
 }
 
 // CheckPartition rejects a source ID that cannot retain its number at output.

@@ -13,7 +13,6 @@ import (
 	core "github.com/pagrus7/kaferry/src/internal/copy"
 	"github.com/pagrus7/kaferry/src/internal/kafka"
 	"github.com/pagrus7/kaferry/src/internal/plan"
-	"github.com/pagrus7/kaferry/src/internal/sql"
 )
 
 var stopDescriptions = map[string]string{
@@ -89,7 +88,7 @@ func (r StatusReport) ExitCode() int {
 
 func (s *Service) Status(ctx context.Context, p plan.Plan, limits config.Worker, stop core.StopObserver) (report StatusReport, result error) {
 	report = StatusReport{Version: 3, Group: p.Group, Partitions: []SavedPartition{}, Activity: "not checked for files"}
-	if p.Source.Kind == sql.KindTopic {
+	if p.Source.Kind == plan.KindTopic {
 		report.Activity = "group check did not finish"
 	}
 	if p.OneOff {

@@ -6,11 +6,10 @@ import (
 	"github.com/pagrus7/kaferry/src/internal/config"
 	"github.com/pagrus7/kaferry/src/internal/kafka"
 	"github.com/pagrus7/kaferry/src/internal/plan"
-	"github.com/pagrus7/kaferry/src/internal/sql"
 )
 
 func (s *Service) source(ctx context.Context, p plan.Plan, limits config.Worker, connection kafka.InspectionConnection, report *Report) ([]int32, error) {
-	if p.Source.Kind == sql.KindArchive {
+	if p.Source.Kind == plan.KindArchive {
 		info, err := s.archives.Source(p, report.Fingerprint, limits)
 		if err != nil {
 			return nil, err

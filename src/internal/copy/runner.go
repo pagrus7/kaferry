@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/pagrus7/kaferry/src/internal/plan"
-	"github.com/pagrus7/kaferry/src/internal/sql"
 )
 
 type submission struct {
@@ -248,7 +247,7 @@ func (r *Runner) input(ctx context.Context, input Input) error {
 	return r.submitPending(ctx)
 }
 func (r *Runner) stopAtTimestamp(p *partition, input Input) (bool, error) {
-	if r.plan.Source.Kind != sql.KindTopic {
+	if r.plan.Source.Kind != plan.KindTopic {
 		return false, nil
 	}
 	if !r.plan.TimestampStopEnabled() {
@@ -377,7 +376,7 @@ func (r *Runner) eof(cursor Cursor) error {
 	if err != nil {
 		return err
 	}
-	p.reachedTip(cursor.Position, r.plan.Source.Kind == sql.KindArchive)
+	p.reachedTip(cursor.Position, r.plan.Source.Kind == plan.KindArchive)
 
 	return nil
 }

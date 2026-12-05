@@ -16,7 +16,6 @@ import (
 	"github.com/pagrus7/kaferry/src/internal/config"
 	core "github.com/pagrus7/kaferry/src/internal/copy"
 	"github.com/pagrus7/kaferry/src/internal/plan"
-	"github.com/pagrus7/kaferry/src/internal/sql"
 )
 
 type Factory struct {
@@ -128,7 +127,7 @@ func separatePaths(p plan.Plan, directory string) error {
 	if relative == "." || relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
 		return &Conflict{Err: errors.New("checkpoint directory must be outside the source archive")}
 	}
-	if p.Destination.Kind == sql.KindArchive {
+	if p.Destination.Kind == plan.KindArchive {
 		source, err1 := os.Stat(p.Source.Name)
 		destination, err2 := os.Stat(p.Destination.Name)
 		if err1 == nil && err2 == nil && os.SameFile(source, destination) {

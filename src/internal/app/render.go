@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/pagrus7/kaferry/src/internal/inspect"
-	"github.com/pagrus7/kaferry/src/internal/sql"
+	"github.com/pagrus7/kaferry/src/internal/plan"
 )
 
 func renderExplanation(output io.Writer, report inspect.Report, asJSON bool) error {
@@ -55,7 +55,7 @@ func renderJSON(output io.Writer, report any) error {
 
 func renderEndpoint(output io.Writer, label string, endpoint inspect.Endpoint) {
 	fmt.Fprintf(output, "  %s: %s %q", label, endpoint.Kind, endpoint.Name)
-	if endpoint.Kind == sql.KindTopic {
+	if endpoint.Kind == plan.KindTopic {
 		fmt.Fprintf(output, " (connection %q; %d partitions)\n", endpoint.Connection, endpoint.PartitionCount)
 		fmt.Fprintf(output, "    Resolved cluster: %q\n", endpoint.ClusterID)
 	} else {
@@ -66,7 +66,7 @@ func renderEndpoint(output io.Writer, label string, endpoint inspect.Endpoint) {
 		if filter.Exclude {
 			operator, additions = "NOT IN", "Added partitions are eligible while workers run."
 		}
-		if endpoint.Kind == sql.KindArchive {
+		if endpoint.Kind == plan.KindArchive {
 			additions = "New files require a new group; resume keeps the saved selection."
 		}
 		ids := filter.IDs[:min(8, len(filter.IDs))]
@@ -156,7 +156,7 @@ func renderBehavior(output io.Writer, report inspect.Report) {
 		applies      bool
 	}{
 		{report.RecordErrors.MissingTimestamp, "missing timestamps", hasTimeFilter(report)},
-		{report.RecordErrors.RejectedTimestamp, "rejected timestamps", report.Destination.Kind == sql.KindTopic},
+		{report.RecordErrors.RejectedTimestamp, "rejected timestamps", report.Destination.Kind == plan.KindTopic},
 		{report.RecordErrors.OtherRecord, "other invalid records", true},
 	} {
 		if policy.applies && policy.value == "SKIP" {
@@ -172,7 +172,7 @@ func renderBehavior(output io.Writer, report inspect.Report) {
 }
 
 func renderDestinationBehavior(output io.Writer, report inspect.Report) {
-	if report.Destination.Kind != sql.KindTopic {
+	if report.Destination.Kind != plan.KindTopic {
 		return
 	}
 	if report.Destination.Partitioning == "KEY" {
