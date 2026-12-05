@@ -31,6 +31,7 @@ func (r *replacementLookup) ReadableEnd(context.Context, []int32) (map[int32]int
 	return map[int32]int64{0: 9}, nil
 }
 func (r *replacementLookup) AtOrAfterTimestamp(_ context.Context, q []kafka.TimestampOffsetQuery) ([]kafka.TimestampOffsetMatch, error) {
+	r.calls = append(r.calls, "timestamp")
 	r.queries = q
 	return []kafka.TimestampOffsetMatch{{Partition: 0, Offset: 7, Found: true}}, nil
 }
@@ -46,6 +47,6 @@ func TestFxOffsetLookupCanBeReplacedIndependently(t *testing.T) {
 	got, err := factory.New(nil, nil, p, "fp", "topic").Locate(t.Context(), []int32{0}, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, 7, got.Assignments[0].Cursor.Position)
-	require.Equal(t, []string{"earliest", "replicated"}, fake.calls)
+	require.Equal(t, []string{"earliest", "replicated", "readable", "timestamp"}, fake.calls)
 	require.Equal(t, []kafka.TimestampOffsetQuery{{Partition: 0, TimestampMS: 1234}}, fake.queries)
 }

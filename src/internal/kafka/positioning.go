@@ -70,11 +70,12 @@ func (p *positioner) Locate(ctx context.Context, parts []int32, saved map[int32]
 		progress[part], assignments[n] = stored, assignment
 
 	}
-	if err := p.resolveTimes(ctx, assignments); err != nil {
-		return Positioning{}, err
-	}
+	// Sample the readable end before timestamp lookups so a miss cannot skip newly readable records.
 	readable, err := p.resolveEnds(ctx, assignments)
 	if err != nil {
+		return Positioning{}, err
+	}
+	if err := p.resolveTimes(ctx, assignments); err != nil {
 		return Positioning{}, err
 	}
 	if err := p.resolveOffsetRanges(ctx, assignments, saved, readable); err != nil {
@@ -197,9 +198,8 @@ func (p *positioner) start(id int32, position int64, window plan.Window, hasSave
 			p.log.Info("new partition starts at earliest retained offset", "partition", id)
 		}
 		return p.low[id], nil
-	default:
-		p.ends = append(p.ends, id)
 	}
+	p.ends = append(p.ends, id)
 	return position, nil
 }
 
@@ -220,16 +220,9 @@ func (p *positioner) resolveTimes(ctx context.Context, assignments []copy.Assign
 		found[m.Partition] = m
 	}
 	for n, assignment := range assignments {
-		id := assignment.Cursor.Partition
-		if _, queried := p.lookups[id]; !queried {
-			continue
+		if offset := found[assignment.Cursor.Partition]; offset.Found {
+			assignments[n].Cursor.Position = offset.Offset
 		}
-		offset := found[id]
-		if !offset.Found {
-			p.ends = append(p.ends, id) // No match starts at the read-committed end.
-			continue
-		}
-		assignments[n].Cursor.Position = offset.Offset
 	}
 	return nil
 }

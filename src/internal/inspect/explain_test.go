@@ -206,7 +206,7 @@ func TestRelativeWindowsPreserveSavedAndAdoptedBounds(t *testing.T) {
 	p.Window = plan.WindowSpec{Lower: &plan.Expression{Now: true, AdjustmentMS: -1000}, Upper: &plan.Expression{Now: true}}
 	source := factory.connections["input"]
 	source.info.Partitions = []int32{2, 1, 0}
-	source.low[2], source.high[2] = 0, 12
+	source.low[2], source.high[2], source.stable[2] = 0, 12, 11
 	source.saved = map[int32]kafka.SavedProgress{0: {Position: 4, Progress: kafka.Progress{Window: &plan.Window{Lower: number(100), Upper: number(1000)}}}, 1: {Position: 5, Progress: kafka.Progress{Window: &plan.Window{Lower: number(200), Upper: number(2000)}}}}
 	// When inspecting, then old partitions keep their windows and the new one adopts the lowest partition's window.
 	report := preview(t, service, p)
