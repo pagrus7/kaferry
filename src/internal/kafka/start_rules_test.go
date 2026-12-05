@@ -177,7 +177,7 @@ type failedStableOffsets struct {
 }
 
 func (f *failedStableOffsets) Offsets(ctx context.Context, ids []int32, kind OffsetKind, stable bool) (map[int32]int64, error) {
-	if stable {
+	if stable && f.err != nil {
 		return nil, f.err
 	}
 	return f.countingOffsets.Offsets(ctx, ids, kind, stable)
@@ -187,15 +187,14 @@ func TestPositioningDoesNotFallbackAfterLookupFailure(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			// Given retained offsets and a failed or incomplete start-position lookup.
 			failure := errors.New("lookup failed")
-			offsets := &failedStableOffsets{countingOffsets: countingOffsets{low: 100, high: 1000}, err: failure}
+			offsets := &failedStableOffsets{countingOffsets: countingOffsets{low: 100, high: 1000, stable: 900}}
 			times := failedTimes{}
 			p := plan.Plan{Window: plan.WindowSpec{Lower: &plan.Expression{LiteralMS: 1000}}}
 			if scenario == "timestamp RPC" {
 				times.err = failure
 			}
 			if scenario == "stable end RPC" {
-				p.Window = plan.WindowSpec{}
-				p.Start = "LATEST"
+				offsets.err = failure
 			}
 			positioner := NewPositionerFactory(&fixedClock{}, quietLogger(), NewOffsetLookupFactory()).New(offsets, times, p, "fp", "id")
 			// When locating the assignment.
@@ -204,8 +203,10 @@ func TestPositioningDoesNotFallbackAfterLookupFailure(t *testing.T) {
 			if err == nil || got.Assignments != nil || got.Progress != nil {
 				t.Fatal(got, err)
 			}
-			if scenario != "missing timestamp result" && !errors.Is(err, failure) {
-				t.Fatal("lookup cause lost", err)
+			if scenario == "missing timestamp result" {
+				require.ErrorContains(t, err, "missing or invalid timestamp result for partition 1")
+			} else {
+				require.ErrorIs(t, err, failure)
 			}
 		})
 	}
