@@ -11,7 +11,7 @@ Kafka-client and deployment constraints. See [copy examples](../usage.md#copy-be
 | Broker integration | Linux AMD64 (CI) and macOS ARM64 |
 | Release builds and unit tests | Linux AMD64/ARM64 and macOS AMD64/ARM64 |
 | Security | PLAIN, SCRAM-SHA-256/512, OAuth client credentials and Kerberos keytabs over TLS, plus mTLS, OAuth renewal and ACL checks. PR and nightly tiers test Kafka 4.4.0. Full qualification tests security on all five versions. |
-| Failover | The security suite tests destination-leader failure in three-broker clusters with replication factor 3 and minimum ISR 2. |
+| Failover | The security suite tests destination-leader failure with both topics in one three-broker cluster (replication factor 3, minimum ISR 2). See also [replicated fault tests](qualification.md#replicated-faults). |
 
 AWS IAM component tests cover signing and credential rotation without contacting MSK. Test other brokers, authorizers and workloads before relying on them. Fixtures use plaintext internal broker/controller listeners; encrypted internal traffic is untested.
 
