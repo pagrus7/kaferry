@@ -149,18 +149,18 @@ func (p *parser) statement() Statement {
 
 func (p *parser) endpoint(scope Scope) Endpoint {
 	var kind string
-	if p.take("TOPIC") {
-		kind = "TOPIC"
-	} else if p.take("ARCHIVE") {
+	if p.take(KindTopic) {
+		kind = KindTopic
+	} else if p.take(KindArchive) {
 		// Compatibility and performance probes recognize this explicit branch.
-		kind = "ARCHIVE"
+		kind = KindArchive
 	} else {
 		p.fail()
 		return Endpoint{}
 	}
 	position := p.current.Position
 	endpoint := Endpoint{Position: position, Kind: kind, Name: p.text("string")}
-	if kind == "ARCHIVE" {
+	if kind == KindArchive {
 		endpoint.Format = "avro"
 	}
 	if p.is("WITH") {

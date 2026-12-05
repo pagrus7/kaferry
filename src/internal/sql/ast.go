@@ -1,10 +1,15 @@
 // Package sql parses the copy statement language. It does not access endpoints.
 package sql
 
+const (
+	KindTopic   = "TOPIC"
+	KindArchive = "ARCHIVE"
+)
+
 type Endpoint struct {
 	Position        Position `json:"-"`
 	OptionsPosition Position `json:"-"`
-	Kind            string   // TOPIC or ARCHIVE
+	Kind            string
 	Name            string
 	Format          string
 	Options         []Option

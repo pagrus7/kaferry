@@ -45,6 +45,7 @@ func TestPartitionValidationIsLocatedAndRedacted(t *testing.T) {
 	}
 }
 
+//kaferry:guarantee identity
 func TestFilePartitionPredicatesUseCanonicalQueryIdentity(t *testing.T) {
 	// Given equivalent file predicates with different list order and locations.
 	const base = "INSERT INTO ARCHIVE 'out' SELECT * FROM ARCHIVE 'in' "
@@ -56,6 +57,7 @@ func TestFilePartitionPredicatesUseCanonicalQueryIdentity(t *testing.T) {
 	require.NoError(t, err)
 	y, err := b.testFingerprint("", "")
 	require.NoError(t, err)
+	require.Equal(t, "0f3b8b8293b6ef6f5ee3fe77f84f0d4ce4aec1e4112094a1c590531fe0b3aecb", x)
 	require.Equal(t, x, y)
 	for _, suffix := range []string{"", "WHERE PARTITION IN (0,5)", "WHERE PARTITION NOT IN (0)"} {
 		p := build(t, base+suffix)

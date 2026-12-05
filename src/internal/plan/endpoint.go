@@ -15,12 +15,12 @@ func endpoint(source sql.Endpoint, profiles Profiles, inline []sql.Connection) (
 		return Endpoint{}, fmt.Errorf("endpoint name is empty")
 	}
 	switch e.Kind {
-	case "ARCHIVE":
+	case KindArchive:
 		if e.Format != "avro" {
 			return Endpoint{}, fmt.Errorf("unsupported archive format")
 		}
 		return e, nil
-	case "TOPIC":
+	case KindTopic:
 		name, alias, err := topicEndpoint(e.Name)
 		if err != nil {
 			return Endpoint{}, err
@@ -107,7 +107,7 @@ func validTopicName(name string) bool {
 func (e *Endpoint) destinationOptions(options []sql.Option) error {
 	return applyOptions(options, sql.DestinationSettings, func(o sql.Option) error {
 		if o.Name == "PARTITIONING" {
-			if e.Kind != "TOPIC" {
+			if e.Kind != KindTopic {
 				return sql.At(o.Position, fmt.Errorf("PARTITIONING requires a topic destination"))
 			}
 			if o.Value != Preserve && o.Value != Key {
@@ -116,7 +116,7 @@ func (e *Endpoint) destinationOptions(options []sql.Option) error {
 			e.Partitioning = o.Value
 			return nil
 		}
-		if e.Kind != "ARCHIVE" {
+		if e.Kind != KindArchive {
 			return sql.At(o.Position, fmt.Errorf("%s requires an ARCHIVE destination", o.Name))
 		}
 		return e.rotationOption(o)

@@ -9,7 +9,7 @@ import (
 )
 
 func (s *Service) source(ctx context.Context, p plan.Plan, limits config.Worker, connection kafka.InspectionConnection, report *Report) ([]int32, error) {
-	if p.Source.Kind == "ARCHIVE" {
+	if p.Source.Kind == plan.KindArchive {
 		info, err := s.archives.Source(p, report.Fingerprint, limits)
 		if err != nil {
 			return nil, err

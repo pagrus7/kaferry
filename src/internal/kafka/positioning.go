@@ -104,7 +104,7 @@ func (p *positioner) positionAssignment(part int32, saved map[int32]SavedProgres
 		return copy.Assignment{}, Progress{}, err
 	}
 	cursor := copy.Cursor{Partition: part, Position: position, End: stored.End}
-	if (window.Upper != nil || stored.End != nil) && stored.Stop != nil && stored.Stop.Reason != "worker_record_cap" {
+	if (window.Upper != nil || stored.End != nil) && stored.Stop != nil && stored.Stop.Reason != copy.StopWorkerRecordCap {
 		cursor.Stop = stored.Stop
 	}
 	return copy.Assignment{Cursor: cursor, Window: window}, stored, nil

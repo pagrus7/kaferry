@@ -30,7 +30,7 @@ func NewFactory(codec commitmeta.Codec, clients Clients, positioning kafka.Posit
 // Validate checks both endpoints before the engine opens Kafka or file handles.
 func (f *Factory) Validate(p plan.Plan, limits config.Worker) error {
 	for _, endpoint := range []plan.Endpoint{p.Source, p.Destination} {
-		if endpoint.Kind != "TOPIC" {
+		if endpoint.Kind != plan.KindTopic {
 			continue
 		}
 		s, err := parseSettings(endpoint.Properties)

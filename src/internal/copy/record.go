@@ -38,6 +38,15 @@ func (r Record) Size() int64 {
 	return n
 }
 
+// Stop reasons are used in Kafka commit metadata, archive replay checkpoints,
+// the status JSON stop.reason field, and the reason attribute of kaferry.partitions.stopped.
+const (
+	StopTip             = "tip"
+	StopTimestamp       = "timestamp"
+	StopWorkerRecordCap = "worker_record_cap"
+	StopEOF             = "eof"
+)
+
 // Stop records the source position where a partition reached its stopping rule.
 type Stop struct {
 	Reason string `json:"reason"`

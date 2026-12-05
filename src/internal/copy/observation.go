@@ -88,13 +88,13 @@ func (r *Runner) snapshot() Snapshot {
 			continue
 		}
 		switch p.stop.Reason {
-		case "timestamp":
+		case StopTimestamp:
 			s.TimestampStops++
-		case "tip":
+		case StopTip:
 			s.TipStops++
-		case "eof":
+		case StopEOF:
 			s.EOFStops++
-		case "worker_record_cap":
+		case StopWorkerRecordCap:
 			s.WorkerRecordStops++
 		}
 	}
