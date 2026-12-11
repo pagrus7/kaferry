@@ -16,7 +16,7 @@ from unittest.mock import patch
 from tools.ci.ci import verify_tests
 from tools.qualification.fixtures import lab_lock
 from tools.qualification.qualify import (
-    InconclusivePrecondition, RunSpec, plan, release_contracts, report, run_suite,
+    InconclusivePrecondition, RunSpec, plan, release_contracts, released_binaries, report, run_suite,
     suite_command, valid_receipts, verify_replicated_tests, verify_run,
 )
 from tools.qualification.broker_probe import reconcile, records
@@ -33,6 +33,22 @@ class ReleaseQualificationTest(unittest.TestCase):
     def test_catalog_excludes_versions_newer_than_the_baseline_and_deduplicates_it(self):
         self.assertEqual([('v0.12.0', 'reject-progress'), ('v0.10.0', 'reject-progress'), ('v0.9.0', 'reject')],
                          list(release_contracts('v0.12.0', 'stable-sha').items()))
+
+    def test_releases_uses_the_packaged_version_to_exclude_the_candidate(self):
+        latest = dict(tag_name='v0.14.0', draft=False, prerelease=False, published_at='2026-11-29T04:04:42Z')
+        older = dict(latest, tag_name='v0.13.0')
+        commit = 'a' * 40
+        with tempfile.TemporaryDirectory() as folder:
+            candidate = Path(folder) / 'kaferry'
+            args = argparse.Namespace(binary=candidate, output=Path(folder) / 'evidence')
+            with patch.object(subprocess, 'check_output', side_effect=[
+                    'kaferry v0.14.0 (commit candidate; go1.27.5)', json.dumps(latest), json.dumps([[latest, older]]), commit,
+                 ]) as command, patch.object(subprocess, 'run'), \
+                 patch('tools.qualification.qualify.release_contracts', return_value={}) as plan_releases:
+                released_binaries(args)
+            self.assertEqual([str(candidate.resolve()), '--version'], command.call_args_list[0].args[0])
+            plan_releases.assert_called_once_with('v0.13.0', commit)
+            self.assertEqual(f'v0.13.0 {commit}\n', (args.output / 'promoted-release.ref').read_text())
 
     def test_migration_selection_and_verification_agree_for_each_contract(self):
         progress_tests = ['TestPreviousBinaryProgressAndArchiveCompatibility',

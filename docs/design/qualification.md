@@ -161,13 +161,13 @@ Use nightly same-binary calibration to measure noise. Review at least 20 runs be
 ## Published-version contracts
 
 ```sh
-python3 -m tools.qualification.qualify releases --output build-results/released-versions
+python3 -m tools.qualification.qualify releases
 python3 -m tools.qualification.qualify run migration --previous-binary /path/to/previous/kaferry
 ```
 
-`releases` downloads the promoted stable release and older [catalog](../../src/tests/qualification/releases.json) entries with `gh`, then verifies checksums and attestations. If the promoted version is at or above the candidate, it uses the highest stable version below the candidate. `reject` checks old archive writer state.
+Run `releases` from the candidate commit with `gh` available. It verifies checksums and attestations for the promoted stable release and older [catalog](../../src/tests/qualification/releases.json) entries. Versioned candidates use a lower stable release. `run migration` defaults to `resume`. Set `--state-contract reject-progress` to require rejection before writes or `reject` for legacy writer state.
 
-PR checks compare the base and promoted release. For each, new break IDs in [unreleased notes](../releases/unreleased.md) select `reject-progress`. The default is `resume`. Release qualification uses the same rule outside the catalog. Maintainers end upgrade bullets under `## Checkpoint compatibility` with `<!-- checkpoint-break: unique-id -->`. Keep IDs when editing. CI reports new bullets.
+PRs check the base and promoted release once per commit. For each, new break IDs in [unreleased notes](../releases/unreleased.md) select `reject-progress`. Release qualification applies this rule outside the catalog. Maintainers end upgrade bullets under `## Checkpoint compatibility` with `<!-- checkpoint-break: unique-id -->`. Keep IDs when editing.
 
 ## Managed-service qualification
 
