@@ -9,10 +9,8 @@ import subprocess
 NOTES = 'docs/releases/unreleased.md'
 HEADING = '## Checkpoint compatibility'
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
-BULLET = re.compile(
-    r'(?P<instructions>[-+*][ \t]+\S[^\n]*(?:\n[ \t]+[^\n]*)*?)'
-    r'\s+<!-- checkpoint-break: (?P<id>[A-Za-z0-9][A-Za-z0-9._-]*) -->'
-)
+BULLET = re.compile(r'[-+*][ \t]+[^ \t\n][^\n]*(?:\n[ \t][^\n]*)*')
+MARKER = re.compile(r' checkpoint-break: (?P<id>[A-Za-z0-9][A-Za-z0-9._-]*) -->')
 
 
 def section_lines(notes):
@@ -44,13 +42,16 @@ def declarations(notes):
         return {}
     breaks = {}
     for bullet in re.split(r'\n(?=[-+*][ \t]+)', '\n'.join(lines)):
-        match = BULLET.fullmatch(bullet.rstrip())
-        if not match or re.search(r'<!--[ \t]*checkpoint-break\b', match['instructions']):
+        prose, _, marker = bullet.rstrip().rpartition('<!--')
+        instructions = prose.rstrip()
+        match = MARKER.fullmatch(marker)
+        if (not match or instructions == prose or not BULLET.fullmatch(instructions)
+                or re.search(r'<!--[ \t]*checkpoint-break\b', instructions)):
             raise ValueError(f'malformed checkpoint break declaration: {bullet.strip()}')
         break_id = match['id']
         if break_id in breaks:
             raise ValueError(f'duplicate checkpoint break ID {break_id!r}')
-        breaks[break_id] = match['instructions'].rstrip()
+        breaks[break_id] = instructions
     return breaks
 
 

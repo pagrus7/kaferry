@@ -101,6 +101,7 @@ class CheckpointCompatibilityTest(unittest.TestCase):
         for body, diagnostic in [
             ('- Missing marker\n', 'malformed'),
             ('- <!-- checkpoint-break: missing-prose -->\n', 'malformed'),
+            ('- Finish first.<!-- checkpoint-break: missing-space -->\n', 'malformed'),
             ('- Finish first. <!-- checkpoint-break: contains space -->\n', 'malformed'),
             (FIRST.rstrip() + ' Extra text.\n', 'malformed'),
             (FIRST.rstrip() + ' <!-- checkpoint-break: repeated-marker -->\n', 'malformed'),
