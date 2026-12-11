@@ -290,13 +290,11 @@ func testMigrationCapturedEnd(t *testing.T, first, second string, compatible, co
 		firstQuery += migrationRecordCap
 		copied = 1
 	}
-	firstSummary := summaryFrom(t, runMigrationBinary(t, first, firstQuery, config))
-	require.Equal(t, copied, firstSummary.Submitted)
-	require.Equal(t, copied, firstSummary.Confirmed)
+	assertMigrationSummary(t, runMigrationBinary(t, first, firstQuery, config), copied)
 	waitMembers(t, a, group, 0, 0, nil)
 	assertMigrationDestination(t, a, destination, records[:copied])
 	before := committedPartitions(t, a, group, source, 1)[0]
-	assertMigrationEnd(t, before, int64(copied), int64(len(records)))
+	assertMigrationEnd(t, before, int64(copied), int64(len(records)), completed)
 	publish(t, p, &kgo.Record{Topic: source, Key: []byte("appended-key"), Value: []byte("appended-value")})
 	require.EqualValues(t, len(records)+1, topicRecordCount(t, a, source, 1))
 
@@ -307,12 +305,10 @@ func testMigrationCapturedEnd(t *testing.T, first, second string, compatible, co
 		require.Equal(t, before, committedPartitions(t, a, group, source, 1)[0])
 		return
 	}
-	secondSummary := summaryFrom(t, runMigrationBinary(t, second, query, config))
-	require.Equal(t, len(records)-copied, secondSummary.Submitted)
-	require.Equal(t, len(records)-copied, secondSummary.Confirmed)
+	assertMigrationSummary(t, runMigrationBinary(t, second, query, config), len(records)-copied)
 	assertMigrationDestination(t, a, destination, records)
 	after := committedPartitions(t, a, group, source, 1)[0]
-	assertMigrationEnd(t, after, int64(len(records)), int64(len(records)))
+	assertMigrationEnd(t, after, int64(len(records)), int64(len(records)), true)
 }
 
 func assertMigrationDestination(t *testing.T, a *kadm.Client, destination string, want []core.Record) {
@@ -327,16 +323,37 @@ func assertMigrationDestination(t *testing.T, a *kadm.Client, destination string
 	}
 }
 
-func assertMigrationEnd(t *testing.T, offset kadm.Offset, position, end int64) {
+func assertMigrationEnd(t *testing.T, offset kadm.Offset, position, end int64, completed bool) {
 	t.Helper()
 	require.Equal(t, position, offset.At, "saved position")
-	// Released metadata versions share this field even when their full formats differ.
+	// Released metadata versions share these fields even when their full formats differ.
 	version, data, found := strings.Cut(offset.Metadata, ";")
 	require.True(t, found)
 	require.True(t, strings.HasPrefix(version, "kaferry:"))
 	var saved struct {
-		End *int64 `json:"end"`
+		End  *int64     `json:"end"`
+		Stop *core.Stop `json:"stop"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(data), &saved))
 	require.Equal(t, new(end), saved.End, "saved exclusive end")
+	if completed {
+		require.Equal(t, &core.Stop{Reason: core.StopTip, At: end}, saved.Stop, "saved completion")
+	}
+}
+
+func assertMigrationSummary(t *testing.T, output string, want int) {
+	t.Helper()
+	for line := range strings.SplitSeq(output, "\n") {
+		var summary struct {
+			Message   string `json:"msg"`
+			Submitted *int   `json:"submitted"`
+			Confirmed *int   `json:"confirmed"`
+		}
+		if json.Unmarshal([]byte(line), &summary) == nil && summary.Message == "copy summary" {
+			require.Equal(t, new(want), summary.Submitted, "submitted records in %s", line)
+			require.Equal(t, new(want), summary.Confirmed, "confirmed records in %s", line)
+			return
+		}
+	}
+	t.Fatal("CLI omitted copy summary", output)
 }
