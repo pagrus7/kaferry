@@ -17,6 +17,7 @@ import time
 import uuid
 import venv
 
+from tools.ci import checkpoint_compatibility, promoted_release
 from tools.ci.ci import capture, verify_tests
 from tools.ci.suites import command as go_suite, EXPECTED, REPLICATED_CASES, replicated_execution_seconds
 from tools.qualification import fixtures, network, run_io
@@ -123,7 +124,9 @@ def suite_command(args, env):
             raise ValueError('migration requires --previous-binary naming a supported release executable')
         env['KAFERRY_PREVIOUS_BINARY'] = str(args.previous_binary.resolve())
         env['KAFERRY_PREVIOUS_STATE'] = args.state_contract
-        name = 'TestPreviousBinaryRejectsUnsupportedCaptureState' if args.state_contract == 'reject' else 'TestPreviousBinaryProgressAndArchiveCompatibility'
+        if args.state_contract != 'reject':
+            return go_suite('migration', go=prefix[0], timeout='10m'), EXPECTED['migration']
+        name = 'TestPreviousBinaryRejectsUnsupportedCaptureState'
         return prefix + ['-timeout=10m', '-tags=integration,migration', '-run', '^' + name + '$', './src/tests/system'], [name]
     if args.suite == 'integration':
         return go_suite('integration', go=prefix[0], timeout='20m'), EXPECTED['integration']
@@ -408,6 +411,15 @@ def run_suite_attempt(args, *, cancelled=None, lease_held=False, identity=None):
     return receipt
 
 
+def release_contracts(stable_tag, stable_commit):
+    stable_contract = RELEASES.get(stable_tag)
+    if stable_contract is None:
+        stable_contract = checkpoint_compatibility.contract(stable_commit)
+    stable_version = promoted_release.version_key(stable_tag)
+    return {stable_tag: stable_contract, **{tag: contract for tag, contract in RELEASES.items()
+            if promoted_release.version_key(tag) < stable_version}}
+
+
 def released_binaries(args):
     import tarfile
     system = {'Darwin': 'darwin', 'Linux': 'linux'}.get(platform.system())
@@ -416,19 +428,26 @@ def released_binaries(args):
         raise ValueError('release binaries support Linux/macOS AMD64/ARM64')
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=False)
+    version = subprocess.check_output([str(Path(args.binary).resolve()), '--version'], text=True).split()
+    if len(version) < 2 or version[0] != 'kaferry':
+        raise ValueError('expected the candidate binary to report a Kaferry version')
+    stable_tag, stable_commit = promoted_release.resolve(version[1])
+    stable_ref = f'{stable_tag} {stable_commit}'
+    print(f'Promoted release: {stable_ref}', flush=True)
+    (args.output / 'promoted-release.ref').write_text(stable_ref + '\n', encoding='utf-8')
     download = run_io.ROOT / '.cache/qualification/releases' / uuid.uuid4().hex
-    for version, contract in RELEASES.items():
+    for version, contract in release_contracts(stable_tag, stable_commit).items():
         directory = download / version
         directory.mkdir(parents=True)
         filename = f'kaferry-{version}-{system}-{machine}.tar.gz'
-        subprocess.run(['gh', 'release', 'download', version, '--repo', 'pagrus7/kaferry',
+        subprocess.run(['gh', 'release', 'download', version, '--repo', promoted_release.REPOSITORY,
                         '--pattern', filename, '--pattern', 'SHA256SUMS', '--dir', str(directory)], check=True)
         checksums = {row.split()[1].lstrip('*'): row.split()[0]
                      for row in (directory / 'SHA256SUMS').read_text().splitlines() if row.strip()}
         archive = directory / filename
         if checksums.get(filename) != hashlib.sha256(archive.read_bytes()).hexdigest():
             raise ValueError('released archive checksum mismatch: ' + version)
-        subprocess.run(['gh', 'attestation', 'verify', str(archive), '--repo', 'pagrus7/kaferry'], check=True)
+        subprocess.run(['gh', 'attestation', 'verify', str(archive), '--repo', promoted_release.REPOSITORY], check=True)
         with tarfile.open(archive, 'r:gz') as package:
             binary = directory / 'kaferry'
             member = package.extractfile('kaferry')

@@ -165,9 +165,9 @@ python3 -m tools.qualification.qualify releases --output build-results/released-
 python3 -m tools.qualification.qualify run migration --previous-binary /path/to/previous/kaferry
 ```
 
-`releases` uses the [release catalog](../../src/tests/qualification/releases.json) to select contracts and verifies attestations with `gh`. The default `resume` requires each binary to resume the other's jobs. `--state-contract reject-progress` requires rejection before writing and checks fresh groups can read completed archives. `reject` checks old archive writer state.
+`releases` downloads the promoted stable release and older [catalog](../../src/tests/qualification/releases.json) entries with `gh`, then verifies checksums and attestations. If the promoted version is at or above the candidate, it uses the highest stable version below the candidate. `reject` checks old archive writer state.
 
-PR checks expect resume unless [unreleased notes](../releases/unreleased.md) add a break ID since the base. Under `## Checkpoint compatibility`, maintainers end each upgrade bullet with `<!-- checkpoint-break: unique-id -->`. Keep IDs when editing or reordering bullets. Use a new ID for each distinct break. CI shows new bullets and expects rejection.
+PR checks compare the base and promoted release. For each, new break IDs in [unreleased notes](../releases/unreleased.md) select `reject-progress`. The default is `resume`. Release qualification uses the same rule outside the catalog. Maintainers end upgrade bullets under `## Checkpoint compatibility` with `<!-- checkpoint-break: unique-id -->`. Keep IDs when editing. CI reports new bullets.
 
 ## Managed-service qualification
 

@@ -1,4 +1,4 @@
-"""Select the PR migration contract from committed checkpoint break declarations."""
+"""Select the migration contract from committed checkpoint break declarations."""
 
 import argparse
 import os
@@ -71,22 +71,25 @@ def committed_declarations(revision):
         raise ValueError(f'{revision}:{NOTES}: {error}') from error
 
 
+def contract(base_revision, candidate_revision='HEAD'):
+    base = committed_declarations(base_revision)
+    candidate = committed_declarations(candidate_revision)
+    new_bullets = [bullet for break_id, bullet in candidate.items() if break_id not in base]
+    if new_bullets and (destination := os.environ.get('GITHUB_STEP_SUMMARY')):
+        with open(destination, 'a', encoding='utf-8') as summary:
+            summary.write(f'\n{HEADING}\n\n' + '\n'.join(new_bullets) + '\n')
+    return 'reject-progress' if new_bullets else 'resume'
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('base')
     parser.add_argument('candidate', nargs='?', default='HEAD')
     args = parser.parse_args()
     try:
-        base = committed_declarations(args.base)
-        candidate = committed_declarations(args.candidate)
+        print(contract(args.base, args.candidate))
     except ValueError as error:
         parser.error(str(error))
-
-    new_bullets = [bullet for break_id, bullet in candidate.items() if break_id not in base]
-    if new_bullets and (destination := os.environ.get('GITHUB_STEP_SUMMARY')):
-        with open(destination, 'a', encoding='utf-8') as summary:
-            summary.write(f'\n{HEADING}\n\n' + '\n'.join(new_bullets) + '\n')
-    print('reject-progress' if new_bullets else 'resume')
 
 
 if __name__ == '__main__':

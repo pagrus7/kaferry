@@ -230,23 +230,23 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CGO_ENABLED: "1"
         run: |
-          KAFERRY_PREVIOUS_STATE=$(python3 -m tools.ci.checkpoint_compatibility "$BASE_SHA")
-          export KAFERRY_PREVIOUS_STATE
-          mkdir -p .cache/previous-version
-          git archive "$BASE_SHA" | tar -x -C .cache/previous-version
-          if [ ! -d .cache/previous-version/src/cmd/kaferry ]; then
-            echo 'PR base must contain src/cmd/kaferry for migration checks.' >&2
-            exit 1
+          make build
+          bash tools/ci/migration.sh "$BASE_SHA" migration
+      - name: Check progress and archives against the promoted release
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          promoted=$(python3 -m tools.ci.promoted_release)
+          echo "$promoted" | tee build-results/migration-release.ref
+          promoted_sha=${promoted##* }
+          if [ "$promoted_sha" = "$BASE_SHA" ]; then
+            echo 'The promoted release matches the PR base commit.'
+          else
+            bash tools/ci/migration.sh "$promoted_sha" migration-release
           fi
-          previous_binary="$PWD/build-results/kaferry-previous"
-          (cd .cache/previous-version && CGO_ENABLED=0 go build -trimpath -o "$previous_binary" ./src/cmd/kaferry)
-          CGO_ENABLED=0 make build
-          export KAFERRY_PREVIOUS_BINARY="$previous_binary"
-          export KAFERRY_TEST_BINARY="$PWD/bin/kaferry"
-          python3 -m tools.ci.ci migration go test -count=1 -json -race -tags=integration,migration -run '^TestPreviousBinary(ProgressAndArchiveCompatibility|RejectsChangedCapturedEndQuery|DestinationProgressCompatibility)$' ./src/tests/system
-          python3 -m tools.ci.suites verify migration build-results/migration.log
       - name: Coverage reports
         run: |
           go tool cover -func=build-results/coverage.out > build-results/coverage.txt
