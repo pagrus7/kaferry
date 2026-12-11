@@ -4,7 +4,6 @@ package compat
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -25,6 +24,7 @@ import (
 //
 //kaferry:guarantee commit-metadata
 func TestPreviousBinaryProgressAndArchiveCompatibility(t *testing.T) {
+	compatible := migrationMayResume(t)
 	previous := os.Getenv("KAFERRY_PREVIOUS_BINARY")
 	require.NotEmpty(t, previous, "set KAFERRY_PREVIOUS_BINARY for migration checks")
 	candidate := testBinary(t)
@@ -48,7 +48,6 @@ func TestPreviousBinaryProgressAndArchiveCompatibility(t *testing.T) {
 			limited := func(query string) string {
 				return query + " OPTIONS(WORKER_STOP_AFTER_RECORDS=1)"
 			}
-			compatible := migrationMayResume(t, direction.first, direction.second, sql, config)
 			runMigrationBinary(t, direction.first, limited(sql), config)
 			first := archiveRecords(t, archive)
 			require.Len(t, first, 1)
@@ -86,32 +85,17 @@ func TestPreviousBinaryProgressAndArchiveCompatibility(t *testing.T) {
 	}
 }
 
-// Release checks enforce a declared contract. A PR base can be on either side
-// of a fingerprint change, so compare both previews before creating its group.
-func migrationMayResume(t *testing.T, first, second, query, config string) bool {
+func migrationMayResume(t *testing.T) bool {
 	t.Helper()
 	switch contract := os.Getenv("KAFERRY_PREVIOUS_STATE"); contract {
 	case "resume":
 		return true
 	case "reject-progress":
 		return false
-	case "":
 	default:
-		t.Fatalf("unexpected progress contract %q", contract)
+		t.Fatalf("KAFERRY_PREVIOUS_STATE must be resume or reject-progress, got %q", contract)
+		return false
 	}
-	fingerprint := func(binary string) string {
-		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-		defer cancel()
-		process := startCLI(ctx, t, binary, "", "explain", "-e", query, "-c", config, "--json")
-		require.NoError(t, process.wait(), process.logs())
-		var report struct {
-			Fingerprint string
-		}
-		require.NoError(t, json.Unmarshal([]byte(process.logs()), &report))
-		require.NotEmpty(t, report.Fingerprint)
-		return report.Fingerprint
-	}
-	return fingerprint(first) == fingerprint(second)
 }
 
 func runMigrationBinary(t *testing.T, binary, statement, config string) {
@@ -208,6 +192,7 @@ func TestPreviousBinaryRejectsUnsupportedCaptureState(t *testing.T) {
 
 //kaferry:guarantee commit-metadata
 func TestPreviousBinaryDestinationProgressCompatibility(t *testing.T) {
+	compatible := migrationMayResume(t)
 	previous := os.Getenv("KAFERRY_PREVIOUS_BINARY")
 	require.NotEmpty(t, previous)
 	candidate := testBinary(t)
@@ -233,7 +218,6 @@ func TestPreviousBinaryDestinationProgressCompatibility(t *testing.T) {
 				config := configuration(t)
 				group := destination + "-migration"
 				query := fmt.Sprintf("INSERT INTO TOPIC '%s' WITH (PARTITIONING = KEY) SELECT * FROM %s '%s' WITH(GROUP='%s')", destination, kind, source, group)
-				compatible := migrationMayResume(t, direction.first, direction.second, query, config)
 				limited := query + " OPTIONS(WORKER_STOP_AFTER_RECORDS=1)"
 				runMigrationBinary(t, direction.first, limited, config)
 				require.EqualValues(t, 1, topicRecordCount(t, a, destination, 1))

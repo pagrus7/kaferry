@@ -39,6 +39,8 @@ EXPECTED = {
     'fault': ['TestBlockingCommitAcrossBrokerOutage', 'TestRebalanceChurnPreservesConfirmedProgressUnderFailFastCommits',
               'TestCrashResumeReconcilesRetainedRecords', 'TestRecoveryBlockedOutput'],
     'recovery': ['TestRecoveryBlockedOutput'],
+    'migration': ['TestPreviousBinaryProgressAndArchiveCompatibility', 'TestPreviousBinaryRejectsChangedCapturedEndQuery',
+                  'TestPreviousBinaryDestinationProgressCompatibility'],
     **REPLICATED_EXPECTED,
     'qualification': [
         'TestSaslTlsRestrictedAclCopyAndDeniedConfigPreflight', 'TestSaslTlsScramMechanisms/SCRAM-SHA-256',

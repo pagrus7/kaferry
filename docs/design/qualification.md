@@ -160,15 +160,14 @@ Use nightly same-binary calibration to measure noise. Review at least 20 runs be
 
 ## Published-version contracts
 
-The [release catalog](../../src/tests/qualification/releases.json) selects the expected saved-state behavior for each release.
-
 ```sh
 python3 -m tools.qualification.qualify releases --output build-results/released-versions
 python3 -m tools.qualification.qualify run migration --previous-binary /path/to/previous/kaferry
-python3 -m tools.qualification.qualify run migration --previous-binary /path/to/previous/kaferry --state-contract reject-progress
 ```
 
-`releases` downloads native archives/checksums and verifies attestations with `gh`; downloads stay in the ignored cache. The default contract (`resume`) requires both binaries to continue the same job in either direction. Use `reject-progress` when the saved Kafka commits or archive replay identities are incompatible. Each binary must reject the other’s group before writing, and a fresh group must still read the completed Avro records. The `reject` contract separately checks old archive writer state. [v0.10.0 upgrade instructions](https://github.com/pagrus7/kaferry/releases/tag/v0.10.0).
+`releases` uses the [release catalog](../../src/tests/qualification/releases.json) to select contracts and verifies attestations with `gh`. The default `resume` requires each binary to resume the other's jobs. `--state-contract reject-progress` requires rejection before writing and checks fresh groups can read completed archives. `reject` checks old archive writer state.
+
+PR checks expect resume unless [unreleased notes](../releases/unreleased.md) add a break ID since the base. Under `## Checkpoint compatibility`, maintainers end each upgrade bullet with `<!-- checkpoint-break: unique-id -->`. Keep IDs when editing or reordering bullets. Use a new ID for each distinct break. CI shows new bullets and expects rejection.
 
 ## Managed-service qualification
 
