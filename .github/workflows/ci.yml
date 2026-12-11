@@ -232,7 +232,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           make build
-          bash tools/ci/migration.sh "$BASE_SHA" migration
+          contract=$(python3 -m tools.ci.checkpoint_compatibility "$BASE_SHA")
+          bash tools/ci/migration.sh "$BASE_SHA" migration "$contract"
       - name: Check progress and archives against the promoted release
         if: github.event_name == 'pull_request'
         env:
@@ -240,12 +241,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           promoted=$(python3 -m tools.ci.promoted_release)
-          echo "$promoted" | tee build-results/migration-release.ref
           promoted_sha=${promoted##* }
+          contract=$(python3 -m tools.ci.checkpoint_compatibility "$promoted_sha")
+          printf '%s\ncontract=%s\n' "$promoted" "$contract" | tee build-results/migration-release.ref
           if [ "$promoted_sha" = "$BASE_SHA" ]; then
             echo 'The promoted release matches the PR base commit.'
           else
-            bash tools/ci/migration.sh "$promoted_sha" migration-release
+            bash tools/ci/migration.sh "$promoted_sha" migration-release "$contract"
           fi
       - name: Coverage reports
         run: |

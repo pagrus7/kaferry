@@ -3,8 +3,7 @@ set -euo pipefail
 
 revision=$1
 label=$2
-KAFERRY_PREVIOUS_STATE=$(python3 -m tools.ci.checkpoint_compatibility "$revision")
-export KAFERRY_PREVIOUS_STATE
+export KAFERRY_PREVIOUS_STATE="$3"
 echo "Checking $label against $revision with $KAFERRY_PREVIOUS_STATE"
 
 source_dir=$(mktemp -d)
