@@ -194,7 +194,7 @@ jobs:
         with:
           name: release-linux-amd64
           path: .cache/release-input
-      - name: Compare the exact candidate against cataloged published releases
+      - name: Compare the exact candidate against the promoted and older releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

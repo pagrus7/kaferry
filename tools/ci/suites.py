@@ -60,6 +60,7 @@ EXPECTED['kafka'] = EXPECTED['integration'] + ['TestCLIInterruptCommitsAndResume
 EXPECTED['ci-integration'] = EXPECTED['kafka'] + EXPECTED['quickstart']
 EXPECTED['ci-load'] = EXPECTED['load'] + [OBSERVABILITY_TEST]
 EXPECTED['capture'] = EXPECTED['endurance'] = EXPECTED['soak']
+GO_SUITES['migration'] = ('integration,migration', '^(' + '|'.join(EXPECTED['migration']) + ')$', True)
 PATTERNS = {
     'smoke': '^(TestArchiveTutorial(Cancellation)?|TestLoadObservability)$/^round-0$/^disabled$',
 }
