@@ -7,7 +7,7 @@ Kafka-client and deployment constraints. See [copy examples](../usage.md#copy-be
 | Area | Tested configuration |
 | --- | --- |
 | Broker | Apache Kafka 3.9.2, 4.1.2, 4.2.2, 4.3.2 and 4.4.0 in KRaft mode. Full qualification tests every source and destination version pair using two single-broker clusters. |
-| Runtime client | `franz-go v1.22.3`, pure Go |
+| Runtime client | `franz-go`, pure Go ([version in go.mod](../../go.mod)) |
 | Broker integration | Linux AMD64 (CI) and macOS ARM64 |
 | Release builds and unit tests | Linux AMD64/ARM64 and macOS AMD64/ARM64 |
 | Security | PLAIN, SCRAM-SHA-256/512, OAuth client credentials and Kerberos keytabs over TLS, plus mTLS, OAuth renewal and ACL checks. PR and nightly tiers test Kafka 4.4.0. Full qualification tests security on all five versions. |
@@ -35,7 +35,7 @@ Size preflight counts an uncompressed single-record batch and the client’s 4�
 
 ## Kafka input timestamps
 
-When Kaferry reads Kafka, its client, franz-go v1.22.3, misreads record timestamps outside roughly 1677–2262. The exact limits are ±9,223,372,036,854 Unix milliseconds.
+When Kaferry reads Kafka, franz-go misreads record timestamps outside roughly 1677–2262. The exact limits are ±9,223,372,036,854 Unix milliseconds.
 
 [Kafka 4+ rejects new far-future timestamps by default](https://kafka.apache.org/40/generated/topic_config.html#topicconfigs_message.timestamp.after.max.ms); existing records, extreme past timestamps and custom settings can still expose this limitation.
 

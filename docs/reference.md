@@ -297,6 +297,8 @@ Supported exporter environment suffixes: `ENDPOINT`, `PROTOCOL` (`http/protobuf`
 
 `OTEL_METRIC_EXPORT_INTERVAL` defaults to 60000 ms; `OTEL_METRIC_EXPORT_TIMEOUT` to 30000 ms; exporter `TIMEOUT` to 10000 ms. Durations use positive integer milliseconds. `[metrics].enabled` is the only enable switch; `OTEL_METRICS_EXPORTER` does not control it. Counters use cumulative totals without exporter retries.
 
+Set `OTEL_METRIC_EXPORT_MAX_BATCH_SIZE` to a positive integer to limit the number of data points per OTLP metrics request. Unset or invalid values leave the batch size unlimited.
+
 Resources include `service.name=kaferry`, version, a generated `service.instance.id` and `messaging.consumer.group.name`. `OTEL_RESOURCE_ATTRIBUTES` adds deployment/query attributes; built-in identity takes precedence. Automatic attributes exclude SQL, record contents, file paths and credentials. Attributes increase the number of series; use stable deployment values.
 
 Metric names are experimental. All describe this worker's invocation; restarts and rebalances can replay records. Source partitions and topics are not metric attributes.
