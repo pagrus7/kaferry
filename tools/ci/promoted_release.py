@@ -22,6 +22,15 @@ def stable_tag(release):
     return ''
 
 
+def published_stable_tag_below(baseline_version):
+    pages = json.loads(subprocess.check_output(
+        ['gh', 'api', '--paginate', '--slurp', f'repos/{REPOSITORY}/releases?per_page=100'], text=True,
+    ))
+    tags = (stable_tag(release) for page in pages for release in page)
+    eligible = [(version, tag) for tag in tags if (version := version_key(tag)) and version < baseline_version]
+    return max(eligible)[1] if eligible else None
+
+
 def promoted_tag(candidate_version=''):
     releases = f'repos/{REPOSITORY}/releases'
     latest = stable_tag(json.loads(subprocess.check_output(['gh', 'api', releases + '/latest'], text=True)))
@@ -32,14 +41,10 @@ def promoted_tag(candidate_version=''):
     if candidate is None or latest_version < candidate:
         return latest
 
-    pages = json.loads(subprocess.check_output(
-        ['gh', 'api', '--paginate', '--slurp', releases + '?per_page=100'], text=True,
-    ))
-    tags = (stable_tag(release) for page in pages for release in page)
-    eligible = [(version, tag) for tag in tags if (version := version_key(tag)) and version < candidate]
-    if not eligible:
+    previous = published_stable_tag_below(candidate)
+    if previous is None:
         raise ValueError(f'no published stable release below {candidate_version}')
-    return max(eligible)[1]
+    return previous
 
 
 def resolve(candidate_version=''):

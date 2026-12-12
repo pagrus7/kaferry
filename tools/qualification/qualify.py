@@ -412,10 +412,14 @@ def run_suite_attempt(args, *, cancelled=None, lease_held=False, identity=None):
 
 
 def release_contracts(stable_tag, stable_commit):
+    stable_version = promoted_release.version_key(stable_tag)
+    previous_tag = promoted_release.published_stable_tag_below(stable_version)
+    if previous_tag is not None and previous_tag not in RELEASES:
+        raise ValueError(f'Published stable release {previous_tag} below promoted baseline {stable_tag} is missing '
+                         'from src/tests/qualification/releases.json. A maintainer must add it with its declared contract.')
     stable_contract = RELEASES.get(stable_tag)
     if stable_contract is None:
         stable_contract = checkpoint_compatibility.contract(stable_commit)
-    stable_version = promoted_release.version_key(stable_tag)
     return {stable_tag: stable_contract, **{tag: contract for tag, contract in RELEASES.items()
             if promoted_release.version_key(tag) < stable_version}}
 
