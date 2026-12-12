@@ -69,7 +69,7 @@ def checkpoint_paragraph(tag, root, evidence_dir, archive):
         sentences.append(f"You can upgrade from or roll back to {versions} with saved Kafka progress and archive replay checkpoints intact.")
     if versions := ", ".join(tested["reject-progress"]):
         sentences.append(f"When you upgrade from or roll back to {versions}, Kaferry rejects saved Kafka progress "
-                         "and archive replay checkpoints before writing anything.")
+                         "and archive replay checkpoints before writing anything to the destination or updating saved progress.")
     if versions := ", ".join(tested["reject"]):
         sentences.append(f"When upgrading from {versions}, Kaferry rejects unfinished archive writer state. "
                          "A fresh replay group can still read the completed archive records.")

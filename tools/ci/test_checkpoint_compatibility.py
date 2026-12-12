@@ -96,7 +96,9 @@ class CheckpointCompatibilityTest(unittest.TestCase):
 
     def test_upgrade_allows_prose_and_unmarked_bullets(self):
         body = 'Before upgrading, review these steps.\n\n- Read the notes.\n  - Review settings.\n\n'
-        self.assertEqual(declarations(HEADING + body), {})
+        instruction = '- Review the checkpoint-break declaration.'
+        marker = ' <!-- checkpoint-break: example -->\n'
+        self.assertEqual(declarations(HEADING + body + instruction + marker), {'example': instruction})
 
     def test_upgrade_ends_at_a_level_one_or_two_heading(self):
         for heading in ('# Known issues', '## Known issues'):

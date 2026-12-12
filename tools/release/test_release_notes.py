@@ -89,7 +89,8 @@ class ReleaseNotesTest(unittest.TestCase):
                          "Stop workers before switching versions. You can upgrade from or roll back to v0.14.0 "
                          "with saved Kafka progress and archive replay checkpoints intact. "
                          "When you upgrade from or roll back to v0.13.0, Kaferry rejects saved Kafka progress and archive "
-                         "replay checkpoints before writing anything. When upgrading from v0.9.0, Kaferry rejects unfinished archive writer state. "
+                         "replay checkpoints before writing anything to the destination or updating saved progress. "
+                         "When upgrading from v0.9.0, Kaferry rejects unfinished archive writer state. "
                          "A fresh replay group can still read the completed archive records. "
                          "[Using checkpoints across versions](https://github.com/pagrus7/kaferry/blob/v1.2.3/docs/usage.md#workers).\n\n"
                          + instructions)
@@ -103,7 +104,8 @@ class ReleaseNotesTest(unittest.TestCase):
         published = read_notes("v1.2.3", self.root, self.evidence, self.archive)
         self.assertTrue(published.startswith(changes + "## Upgrade\n\nStop workers before switching versions. "
                                             "When you upgrade from or roll back to v0.14.0, v0.13.0, Kaferry rejects saved Kafka "
-                                            "progress and archive replay checkpoints before writing anything."))
+                                            "progress and archive replay checkpoints before writing anything to "
+                                            "the destination or updating saved progress."))
         self.assertTrue(published.endswith("\n\n" + known))
         self.assertNotIn("intact", published)
 

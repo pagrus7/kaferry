@@ -46,7 +46,7 @@ def declarations(notes):
             found |= active
         elif active and 'checkpoint-break' in line:
             marker = MARKER.fullmatch(line)
-            if not marker or 'checkpoint-break' in marker['bullet']:
+            if not marker or re.search(r'<!--\s*checkpoint-break\b', marker['bullet']):
                 raise ValueError(f'checkpoint-break markers must end a top-level bullet line under {HEADING}: {line}')
             break_id = marker['id']
             if break_id in breaks:
