@@ -167,7 +167,7 @@ python3 -m tools.qualification.qualify run migration --previous-binary ./kaferry
 
 Run `releases` at the candidate commit with `gh`. It checks the promoted release and older [catalog](../../src/tests/qualification/releases.json) entries by checksum and attestation. If the promoted version is at least the candidate's, it selects the highest stable version below the candidate. `run migration` defaults to `resume`. Set `--state-contract` to `reject-progress` for rejection before writes or `reject` for legacy writer state.
 
-CI skips the promoted release if its commit matches the PR base. New [break IDs](../releases/unreleased.md) select `reject-progress` for PRs and releases outside the catalog. Maintainers declare breaks by ending top-level bullets under `## Upgrade` with `<!-- checkpoint-break: unique-id -->`. Keep existing IDs. Use a new ID for each distinct break.
+CI skips the promoted release if its commit matches the PR base. New [break IDs](../releases/unreleased.md) select `reject-progress` for PRs and releases outside the catalog. Maintainers declare each break on one unindented `- ` bullet line under `## Upgrade`, with instructions followed by ` <!-- checkpoint-break: unique-id -->` at the end. Keep existing IDs. Use a new ID for each distinct break.
 
 ## Managed-service qualification
 

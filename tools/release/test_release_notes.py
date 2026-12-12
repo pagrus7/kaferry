@@ -53,9 +53,9 @@ class ReleaseNotesTest(unittest.TestCase):
 
         binary = b"packaged candidate"
         self.digest = hashlib.sha256(binary).hexdigest()
-        archive = self.root / "release/kaferry-v1.2.3-linux-amd64.tar.gz"
-        archive.parent.mkdir()
-        with tarfile.open(archive, "w:gz") as package:
+        self.archive = self.root / "release-input/candidate.tar.gz"
+        self.archive.parent.mkdir()
+        with tarfile.open(self.archive, "w:gz") as package:
             member = tarfile.TarInfo("kaferry")
             member.size = len(binary)
             package.addfile(member, io.BytesIO(binary))
@@ -84,12 +84,13 @@ class ReleaseNotesTest(unittest.TestCase):
         self.notes.write_text("# Kaferry v1.2.3\n\n" + body, encoding="utf-8")
 
         self.assertEqual(read_notes("v1.2.3", self.root), body)
-        published = read_notes("v1.2.3", self.root, self.evidence)
+        published = read_notes("v1.2.3", self.root, self.evidence, self.archive)
         self.assertEqual(published, changes + "## Upgrade\n\n"
                          "Stop workers before switching versions. You can upgrade from or roll back to v0.14.0 "
                          "with saved Kafka progress and archive replay checkpoints intact. "
-                         "Kaferry rejects saved Kafka progress and archive replay checkpoints when you upgrade from "
-                         "or roll back to v0.13.0. When upgrading from v0.9.0, Kaferry rejects unfinished archive writer state. "
+                         "When you upgrade from or roll back to v0.13.0, Kaferry rejects saved Kafka progress and archive "
+                         "replay checkpoints before writing anything to the destination or updating saved progress. "
+                         "When upgrading from v0.9.0, Kaferry rejects unfinished archive writer state. "
                          "A fresh replay group can still read the completed archive records. "
                          "[Using checkpoints across versions](https://github.com/pagrus7/kaferry/blob/v1.2.3/docs/usage.md#workers).\n\n"
                          + instructions)
@@ -100,20 +101,25 @@ class ReleaseNotesTest(unittest.TestCase):
         known = "## Known issues\n\n- A known issue.\n"
         self.notes.write_text("# Kaferry v1.2.3\n\n" + changes + known, encoding="utf-8")
 
-        published = read_notes("v1.2.3", self.root, self.evidence)
+        published = read_notes("v1.2.3", self.root, self.evidence, self.archive)
         self.assertTrue(published.startswith(changes + "## Upgrade\n\nStop workers before switching versions. "
-                                            "Kaferry rejects saved Kafka progress and archive replay checkpoints "
-                                            "when you upgrade from or roll back to v0.14.0, v0.13.0."))
+                                            "When you upgrade from or roll back to v0.14.0, v0.13.0, Kaferry rejects saved Kafka "
+                                            "progress and archive replay checkpoints before writing anything to "
+                                            "the destination or updating saved progress."))
         self.assertTrue(published.endswith("\n\n" + known))
         self.assertNotIn("intact", published)
 
-    def test_rejects_authored_markup_that_would_hide_upgrade(self):
+    def test_rejects_an_unclosed_fence_that_would_hide_upgrade(self):
         self.prepare_evidence()
-        for markup in ("```markdown", "<!-- unclosed comment"):
-            with self.subTest(markup=markup):
-                self.notes.write_text(f"# Kaferry v1.2.3\n\n## Changes\n\n- A fix.\n\n{markup}\n", encoding="utf-8")
-                with self.assertRaisesRegex(ValueError, "cannot add '## Upgrade'"):
-                    read_notes("v1.2.3", self.root, self.evidence)
+        self.notes.write_text("# Kaferry v1.2.3\n\n## Changes\n\n- A fix.\n\n```markdown\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "cannot add '## Upgrade' inside a code block"):
+            read_notes("v1.2.3", self.root, self.evidence, self.archive)
+
+    def test_requires_archive_and_evidence_together(self):
+        self.prepare_evidence()
+        for arguments in ({"evidence_dir": self.evidence}, {"archive": self.archive}):
+            with self.subTest(arguments=arguments), self.assertRaisesRegex(ValueError, "must be supplied together"):
+                read_notes("v1.2.3", self.root, **arguments)
 
     def test_rejects_missing_failed_or_mismatched_evidence(self):
         self.prepare_evidence()
@@ -131,5 +137,5 @@ class ReleaseNotesTest(unittest.TestCase):
                 if overrides is None:
                     manifest.unlink()
                 with self.assertRaisesRegex(ValueError, rf"{diagnostic} for {version}"):
-                    read_notes("v1.2.3", self.root, self.evidence)
+                    read_notes("v1.2.3", self.root, self.evidence, self.archive)
                 self.write_manifest(version, contract)

@@ -8,11 +8,13 @@ import re
 import sys
 import tarfile
 
-from tools.ci.checkpoint_compatibility import HEADING, markdown_lines
+from tools.ci.checkpoint_compatibility import HEADING, headings
 from tools.ci.promoted_release import CANDIDATE_VERSION, REPOSITORY, catalog_contracts_below, version_key
 
 
-def read_notes(tag, root, evidence_dir=None):
+def read_notes(tag, root, evidence_dir=None, archive=None):
+    if (evidence_dir is None) != (archive is None):
+        raise ValueError("--evidence-dir and --archive must be supplied together")
     if not CANDIDATE_VERSION.fullmatch(tag):
         raise ValueError("release tag must be a version such as v0.3.0")
     body = (root / "docs/releases/unreleased.md").read_text(encoding="utf-8")
@@ -26,10 +28,10 @@ def read_notes(tag, root, evidence_dir=None):
     notes = body[len(heading):]
     if evidence_dir is None:
         return notes
-    return insert_upgrade(notes, checkpoint_paragraph(tag, root, evidence_dir))
+    return insert_upgrade(notes, checkpoint_paragraph(tag, root, evidence_dir, archive))
 
 
-def checkpoint_paragraph(tag, root, evidence_dir):
+def checkpoint_paragraph(tag, root, evidence_dir, archive):
     promoted_ref = evidence_dir / "promoted-release.ref"
     ref = promoted_ref.read_text(encoding="utf-8").split()
     if len(ref) != 2 or not (baseline := version_key(ref[0])) or baseline >= version_key(tag, CANDIDATE_VERSION):
@@ -37,7 +39,6 @@ def checkpoint_paragraph(tag, root, evidence_dir):
     catalog = json.loads((root / "src/tests/qualification/releases.json").read_text(encoding="utf-8"))
     expected = {ref[0]: catalog.get(ref[0]), **catalog_contracts_below(baseline, catalog)}
 
-    archive = root / "release" / f"kaferry-{tag}-linux-amd64.tar.gz"
     with tarfile.open(archive, "r:gz") as package:
         try:
             binary = package.extractfile("kaferry")
@@ -67,7 +68,8 @@ def checkpoint_paragraph(tag, root, evidence_dir):
     if versions := ", ".join(tested["resume"]):
         sentences.append(f"You can upgrade from or roll back to {versions} with saved Kafka progress and archive replay checkpoints intact.")
     if versions := ", ".join(tested["reject-progress"]):
-        sentences.append(f"Kaferry rejects saved Kafka progress and archive replay checkpoints when you upgrade from or roll back to {versions}.")
+        sentences.append(f"When you upgrade from or roll back to {versions}, Kaferry rejects saved Kafka progress "
+                         "and archive replay checkpoints before writing anything to the destination or updating saved progress.")
     if versions := ", ".join(tested["reject"]):
         sentences.append(f"When upgrading from {versions}, Kaferry rejects unfinished archive writer state. "
                          "A fresh replay group can still read the completed archive records.")
@@ -77,21 +79,21 @@ def checkpoint_paragraph(tag, root, evidence_dir):
 
 def insert_upgrade(notes, paragraph):
     lines = notes.splitlines(keepends=True)
-    headings = {index: line.heading for index, line in enumerate(markdown_lines(notes)) if line.heading}
-    upgrade = next((index for index, heading in headings.items() if heading == HEADING), None)
+    sections = headings(notes)
+    upgrade = next((index for index, heading in sections.items() if heading == HEADING), None)
     if upgrade is not None:
         offset = upgrade + 1
     else:
-        changes = next((index for index, heading in headings.items() if heading == "## Changes"), None)
+        changes = next((index for index, heading in sections.items() if heading == "## Changes"), None)
         if changes is None:
             raise ValueError("release notes need a '## Changes' heading")
-        offset = next((index for index in headings if index > changes), len(lines))
+        offset = next((index for index in sections if index > changes), len(lines))
         paragraph = f"{HEADING}\n\n{paragraph}"
     before = "".join(lines[:offset]).rstrip("\n")
     after = "".join(lines[offset:]).lstrip("\n")
     published = f"{before}\n\n{paragraph}\n" + (f"\n{after}" if after else "")
-    if upgrade is None and not any(line.heading == HEADING for line in markdown_lines(published)):
-        raise ValueError("cannot add '## Upgrade' inside a code block or HTML comment")
+    if upgrade is None and HEADING not in headings(published).values():
+        raise ValueError("cannot add '## Upgrade' inside a code block")
     return published
 
 
@@ -99,8 +101,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tag")
     parser.add_argument("--evidence-dir", type=Path, help="directory containing the released-version test manifests")
+    parser.add_argument("--archive", type=Path, help="candidate release archive tested by released-version qualification")
     args = parser.parse_args()
     try:
-        print(read_notes(args.tag, Path(__file__).resolve().parents[2], args.evidence_dir), end="")
+        print(read_notes(args.tag, Path(__file__).resolve().parents[2], args.evidence_dir, args.archive), end="")
     except (OSError, ValueError, tarfile.TarError) as error:
         sys.exit(str(error))

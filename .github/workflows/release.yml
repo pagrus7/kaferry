@@ -203,6 +203,19 @@ jobs:
           test "$#" = 1
           tar -xzf "$1" -C bin kaferry
           python3 -m tools.qualification.qualify releases --output build-results/released-versions
+      - name: Render release notes with checkpoint compatibility
+        if: github.event_name == 'push' || inputs.publish || inputs.candidate_version != ''
+        run: |
+          python3 -m tools.release.release_notes "$RELEASE_TAG" \
+            --evidence-dir build-results/released-versions \
+            --archive ".cache/release-input/kaferry-$RELEASE_TAG-linux-amd64.tar.gz" > release-notes.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push' || inputs.publish || inputs.candidate_version != ''
+        with:
+          name: release-notes
+          path: release-notes.txt
+          if-no-files-found: error
+          retention-days: 30
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -230,15 +243,12 @@ jobs:
           test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: release-*
+          pattern: release-*-*
           merge-multiple: true
           path: release/
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: released-version-contracts
-          path: .cache/released-version-contracts/
-      - name: Render release notes with checkpoint compatibility
-        run: python3 -m tools.release.release_notes "$RELEASE_TAG" --evidence-dir .cache/released-version-contracts/released-versions > release-notes.txt
+          name: release-notes
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: qualification-*
