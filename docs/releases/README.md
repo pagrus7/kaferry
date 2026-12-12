@@ -15,6 +15,8 @@ One sentence describing this release.
 
 ## Upgrade
 
+<!-- Publication generates the first paragraph from the tested checkpoint compatibility results. -->
+
 - Required actions, compatibility changes and migration risks. Declare checkpoint breaks here as top-level bullets ending with `<!-- checkpoint-break: unique-id -->`.
 
 ## Known issues
@@ -28,7 +30,7 @@ Supported platforms, prerequisites and available verification files.
 [Installation](https://github.com/pagrus7/kaferry/blob/vX.Y.Z/README.md#install) · [Changes since vA.B.C](https://github.com/pagrus7/kaferry/compare/vA.B.C...vX.Y.Z)
 ```
 
-`Changes` must be nonempty. Omit other sections when unnecessary. No review transcripts, implementation history, test logs or commit lists. Link version-specific docs for detail. Mention SBOMs or attestations only if that release includes them. Separate a shipped workaround from later source fixes; never infer failure frequency from passing tests.
+`Changes` must be nonempty. `Upgrade` is always published, with a generated first paragraph. Omit optional sections when unnecessary. No review transcripts, implementation history, test logs or commit lists. Link version-specific docs for detail. Mention SBOMs or attestations only if that release includes them. Separate a shipped workaround from later source fixes; never infer failure frequency from passing tests.
 
 ## Example download
 

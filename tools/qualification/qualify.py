@@ -420,8 +420,7 @@ def release_contracts(stable_tag, stable_commit):
     stable_contract = RELEASES.get(stable_tag)
     if stable_contract is None:
         stable_contract = checkpoint_compatibility.contract(stable_commit)
-    return {stable_tag: stable_contract, **{tag: contract for tag, contract in RELEASES.items()
-            if promoted_release.version_key(tag) < stable_version}}
+    return {stable_tag: stable_contract, **promoted_release.catalog_contracts_below(stable_version, RELEASES)}
 
 
 def released_binaries(args):

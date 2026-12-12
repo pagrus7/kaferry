@@ -1,4 +1,8 @@
+import hashlib
+import io
+import json
 from pathlib import Path
+import tarfile
 import tempfile
 import unittest
 
@@ -40,3 +44,83 @@ class ReleaseNotesTest(unittest.TestCase):
                 )
                 with self.assertRaisesRegex(ValueError, "nonempty '## Changes'"):
                     read_notes("v1.2.3", self.root)
+
+    def prepare_evidence(self, baseline_contract="resume"):
+        self.catalog = {"v0.15.0": "resume", "v0.13.0": "reject-progress", "v0.9.0": "reject"}
+        catalog_file = self.root / "src/tests/qualification/releases.json"
+        catalog_file.parent.mkdir(parents=True)
+        catalog_file.write_text(json.dumps(self.catalog), encoding="utf-8")
+
+        binary = b"packaged candidate"
+        self.digest = hashlib.sha256(binary).hexdigest()
+        archive = self.root / "release/kaferry-v1.2.3-linux-amd64.tar.gz"
+        archive.parent.mkdir()
+        with tarfile.open(archive, "w:gz") as package:
+            member = tarfile.TarInfo("kaferry")
+            member.size = len(binary)
+            package.addfile(member, io.BytesIO(binary))
+
+        self.evidence = self.root / "released-versions"
+        self.evidence.mkdir()
+        (self.evidence / "promoted-release.ref").write_text(f"v0.14.0 {'a' * 40}\n", encoding="utf-8")
+        self.write_manifest("v0.14.0", baseline_contract)
+        self.write_manifest("v0.13.0", "reject-progress")
+        self.write_manifest("v0.9.0", "reject")
+
+    def write_manifest(self, version, contract, **overrides):
+        manifest = self.evidence / version / "manifest.json"
+        manifest.parent.mkdir(exist_ok=True)
+        result = {"status": "passed", "state_contract": contract, "binary_sha256": self.digest,
+                  "previous_binary_sha256": "a" * 64}
+        manifest.write_text(json.dumps(result | overrides), encoding="utf-8")
+        return manifest
+
+    def test_inserts_tested_compatibility_before_authored_upgrade_list(self):
+        self.prepare_evidence()
+        self.write_manifest("v0.15.0", "resume")
+        changes = "## Changes\n\n- A fix.\n\n```markdown\n## Upgrade\n```\n\n"
+        instructions = "- Pause scheduled workers too.\n"
+        body = changes + "## Upgrade\n\n" + instructions
+        self.notes.write_text("# Kaferry v1.2.3\n\n" + body, encoding="utf-8")
+
+        self.assertEqual(read_notes("v1.2.3", self.root), body)
+        published = read_notes("v1.2.3", self.root, self.evidence)
+        self.assertEqual(published, changes + "## Upgrade\n\n"
+                         "Stop workers before switching versions. You can upgrade from or roll back to v0.14.0 "
+                         "with saved Kafka progress and archive replay checkpoints intact. "
+                         "Kaferry rejects saved Kafka progress and archive replay checkpoints when you upgrade from "
+                         "or roll back to v0.13.0. When upgrading from v0.9.0, Kaferry rejects unfinished archive writer state. "
+                         "A fresh replay group can still read the completed archive records. "
+                         "[Using checkpoints across versions](https://github.com/pagrus7/kaferry/blob/v1.2.3/docs/usage.md#workers).\n\n"
+                         + instructions)
+
+    def test_creates_upgrade_section_for_declared_break(self):
+        self.prepare_evidence(baseline_contract="reject-progress")
+        changes = "## Changes\n\n- A fix.\n\n"
+        known = "## Known issues\n\n- A known issue.\n"
+        self.notes.write_text("# Kaferry v1.2.3\n\n" + changes + known, encoding="utf-8")
+
+        published = read_notes("v1.2.3", self.root, self.evidence)
+        self.assertTrue(published.startswith(changes + "## Upgrade\n\nStop workers before switching versions. "
+                                            "Kaferry rejects saved Kafka progress and archive replay checkpoints "
+                                            "when you upgrade from or roll back to v0.14.0, v0.13.0."))
+        self.assertTrue(published.endswith("\n\n" + known))
+        self.assertNotIn("intact", published)
+
+    def test_rejects_missing_failed_or_mismatched_evidence(self):
+        self.prepare_evidence()
+        self.notes.write_text("# Kaferry v1.2.3\n\n## Changes\n\n- A fix.\n", encoding="utf-8")
+        for version, overrides, diagnostic in (
+            ("v0.14.0", None, "missing checkpoint compatibility evidence"),
+            ("v0.13.0", None, "missing checkpoint compatibility evidence"),
+            ("v0.13.0", {"status": "failed"}, "tests did not pass"),
+            ("v0.13.0", {"binary_sha256": "a" * 64}, "candidate digest mismatch"),
+        ):
+            with self.subTest(version=version, overrides=overrides):
+                contract = self.catalog.get(version, "resume")
+                manifest = self.write_manifest(version, contract, **(overrides or {}))
+                if overrides is None:
+                    manifest.unlink()
+                with self.assertRaisesRegex(ValueError, rf"{diagnostic} for {version}"):
+                    read_notes("v1.2.3", self.root, self.evidence)
+                self.write_manifest(version, contract)
