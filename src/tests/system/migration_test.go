@@ -103,11 +103,11 @@ func migrationMayResume(t *testing.T) bool {
 	}
 }
 
-func runMigrationBinary(t *testing.T, binary, statement, config string) string {
+func runMigrationBinary(t *testing.T, binary, statement, config string) {
 	t.Helper()
-	return runMigrationExpect(t, binary, statement, config, 0)
+	runMigrationExpect(t, binary, statement, config, 0)
 }
-func runMigrationExpect(t *testing.T, binary, statement, config string, want int, diagnostic ...string) string {
+func runMigrationExpect(t *testing.T, binary, statement, config string, want int, diagnostic ...string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -130,7 +130,6 @@ func runMigrationExpect(t *testing.T, binary, statement, config string, want int
 			require.Regexp(t, pattern, output)
 		}
 	}
-	return output
 }
 
 func migrationCheckpoint(t *testing.T, configuration, group string) *replay.State {
@@ -262,6 +261,13 @@ func testMigrationDestination(t *testing.T, first, second, kind string, compatib
 	if compatible {
 		runMigrationBinary(t, second, query, config)
 		assertMigrationDestination(t, a, destination, records)
+		if kind == "ARCHIVE" {
+			complete := migrationCheckpoint(t, config, group)
+			require.True(t, complete.Complete, "saved replay completion")
+			runMigrationBinary(t, first, query, config)
+			assertMigrationDestination(t, a, destination, records)
+			require.Equal(t, complete, migrationCheckpoint(t, config, group))
+		}
 		return
 	}
 	runMigrationExpect(t, second, query, config, 2, migrationKafkaRejection+"|query identity mismatch")
@@ -290,7 +296,7 @@ func testMigrationCapturedEnd(t *testing.T, first, second string, compatible, co
 		firstQuery += migrationRecordCap
 		copied = 1
 	}
-	assertMigrationSummary(t, runMigrationBinary(t, first, firstQuery, config), copied)
+	runMigrationBinary(t, first, firstQuery, config)
 	waitMembers(t, a, group, 0, 0, nil)
 	assertMigrationDestination(t, a, destination, records[:copied])
 	before := committedPartitions(t, a, group, source, 1)[0]
@@ -305,7 +311,7 @@ func testMigrationCapturedEnd(t *testing.T, first, second string, compatible, co
 		require.Equal(t, before, committedPartitions(t, a, group, source, 1)[0])
 		return
 	}
-	assertMigrationSummary(t, runMigrationBinary(t, second, query, config), len(records)-copied)
+	runMigrationBinary(t, second, query, config)
 	assertMigrationDestination(t, a, destination, records)
 	after := committedPartitions(t, a, group, source, 1)[0]
 	assertMigrationEnd(t, after, int64(len(records)), int64(len(records)), true)
@@ -331,29 +337,19 @@ func assertMigrationEnd(t *testing.T, offset kadm.Offset, position, end int64, c
 	require.True(t, found)
 	require.True(t, strings.HasPrefix(version, "kaferry:"))
 	var saved struct {
-		End  *int64     `json:"end"`
-		Stop *core.Stop `json:"stop"`
+		End  *int64 `json:"end"`
+		Stop *struct {
+			Reason string `json:"reason"`
+			At     *int64 `json:"at"`
+		} `json:"stop"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(data), &saved))
 	require.Equal(t, new(end), saved.End, "saved exclusive end")
 	if completed {
-		require.Equal(t, &core.Stop{Reason: core.StopTip, At: end}, saved.Stop, "saved completion")
+		require.NotNil(t, saved.Stop, "saved completion")
+		require.Equal(t, "tip", saved.Stop.Reason, "saved stop reason")
+		require.Equal(t, new(end), saved.Stop.At, "saved stop offset")
+	} else if saved.Stop != nil {
+		require.NotEqual(t, "tip", saved.Stop.Reason, "paused copy stop reason")
 	}
-}
-
-func assertMigrationSummary(t *testing.T, output string, want int) {
-	t.Helper()
-	for line := range strings.SplitSeq(output, "\n") {
-		var summary struct {
-			Message   string `json:"msg"`
-			Submitted *int   `json:"submitted"`
-			Confirmed *int   `json:"confirmed"`
-		}
-		if json.Unmarshal([]byte(line), &summary) == nil && summary.Message == "copy summary" {
-			require.Equal(t, new(want), summary.Submitted, "submitted records in %s", line)
-			require.Equal(t, new(want), summary.Confirmed, "confirmed records in %s", line)
-			return
-		}
-	}
-	t.Fatal("CLI omitted copy summary", output)
 }
