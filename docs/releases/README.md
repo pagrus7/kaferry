@@ -15,7 +15,7 @@ One sentence describing this release.
 
 ## Upgrade
 
-- Required actions, compatibility changes and migration risks.
+- Required actions, compatibility changes and migration risks. Declare checkpoint breaks here as top-level bullets ending with `<!-- checkpoint-break: unique-id -->`.
 
 ## Known issues
 

@@ -10,10 +10,22 @@ import unittest
 from tools.ci.checkpoint_compatibility import declarations
 
 
-HEADING = '## Checkpoint compatibility\n'
+HEADING = '## Upgrade\n'
 FIRST = '- Finish the copy with the old binary. <!-- checkpoint-break: first -->\n'
 SECOND = '- Start with a fresh group. <!-- checkpoint-break: second -->\n'
 RESET = '# Kaferry unreleased\n\n## Changes\n'
+
+# From docs/releases/unreleased.md at v0.14.0.
+V014_UPGRADE = """## Upgrade
+
+- Kafka copies now stop at the readable end saved for each partition. Use `FOLLOW = ON` in the source WITH to keep copying new records. Explicit START requires FOLLOW.
+- Use a new group after upgrading. Previous Kafka commits and archive replay identities cannot resume under this version. A fresh group can copy records already present in the destination.
+- Remove MAX_STALENESS and the worker.tip_wait setting. Schedule bounded exports after the window closes to include later arrivals. MAX_OUT_OF_ORDER defaults to OFF. It can shorten a Kafka scan when specified with an upper timestamp bound.
+- Explain JSON version 3 includes `end_rule` and removes `max_staleness_ms`.
+- Source installation requires Go 1.27 or newer.
+- Top-level `--help` and `-h` exit 0. Explicit help prints to stdout, and command help groups short and long flag names.
+- `kaferry status --json` uses version `3`. Update scripts that check `complete_within_staleness` to use `complete_within_disorder` for scans that stopped early under MAX_OUT_OF_ORDER. The `complete_within_disorder` verdict still exits 0. `meaning` is one sentence for the current verdict. Applicable caveats and suggested actions appear in the optional `notes` and `next` fields. Text output shows the current verdict's meaning. Use `kaferry help status` for the full legend.
+"""
 
 
 class CheckpointCompatibilityTest(unittest.TestCase):
@@ -50,8 +62,8 @@ class CheckpointCompatibilityTest(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), expected)
 
     def test_first_break_reads_the_committed_head_and_reports_the_bullet(self):
-        base = self.commit(RESET + '\n## Checkpoint compatibility examples\n' + FIRST)
-        self.commit(RESET + '\n' + HEADING + FIRST + '\n## Upgrade\n\n- Upgrade instructions.\n')
+        base = self.commit(RESET + '\n## Upgrade examples\n' + FIRST)
+        self.commit(RESET + '\n' + HEADING + FIRST + '\n## Known issues\n' + SECOND)
         self.notes.write_text(RESET, encoding='utf-8')
 
         self.assert_contract('reject-progress', base)
@@ -73,10 +85,57 @@ class CheckpointCompatibilityTest(unittest.TestCase):
         self.assert_contract('resume', base, reset)
         self.assertFalse(self.summary.exists())
 
-    def test_fenced_example_does_not_create_a_compatibility_section(self):
+    def test_fenced_example_ignores_headings_and_markers(self):
         base = self.commit(RESET)
-        self.commit(RESET + '\n## Upgrade\n\n````sh\n```\n' + HEADING + 'echo example\n````\n')
+        self.commit(RESET + '\n' + HEADING + '\n````markdown\n```\n' + HEADING + FIRST + '````\n')
 
+        self.assert_contract('resume', base)
+        self.assertFalse(self.summary.exists())
+
+    def test_container_fences_do_not_hide_real_breaks(self):
+        examples = (
+            '- Parent\n  - Child\n\n    ```markdown\n    ' + SECOND + '    ```\n',
+            '> ~~~markdown\n> ' + SECOND + '> ~~~\n',
+            '- ```markdown\n  ' + SECOND,
+        )
+        for example in examples:
+            with self.subTest(example=example):
+                self.assertEqual(declarations(HEADING + example + FIRST),
+                                 {'first': '- Finish the copy with the old binary.'})
+
+    def test_html_comment_does_not_contain_a_bullet_or_heading(self):
+        self.assertEqual(declarations(HEADING + '<!--\n' + HEADING + FIRST), {})
+
+    def test_comment_in_another_item_does_not_hide_a_break(self):
+        body = '- <!-- An ordinary comment\n' + FIRST
+        self.assertEqual(declarations(HEADING + body), {'first': '- Finish the copy with the old binary.'})
+
+    def test_literal_code_does_not_declare_a_break(self):
+        examples = (
+            '    ' + FIRST,
+            '- Review this example.\n\n      ' + FIRST,
+            'This example uses `<!-- checkpoint-break: example -->`.\n',
+            'This example uses `<!-- checkpoint-break: example -->\nacross a line break`.\n',
+        )
+        for example in examples:
+            with self.subTest(example=example):
+                self.assertEqual(declarations(HEADING + '\n' + example), {})
+
+    def test_bullet_can_end_with_a_marker_after_a_fence(self):
+        example = '- ```markdown\n  ' + SECOND + '  ```\n\n'
+        body = example + '  Finish the copy. <!-- checkpoint-break: first -->\n'
+        self.assertEqual(declarations(HEADING + body), {'first': example + '  Finish the copy.'})
+
+    def test_upgrade_allows_prose_and_unmarked_bullets(self):
+        body = 'Before upgrading, review these steps.\n\n- Read the notes.\n  - Review settings.\n\n'
+        self.assertEqual(declarations(HEADING + body + ' ' + FIRST),
+                         {'first': ' - Finish the copy with the old binary.'})
+
+    def test_v014_upgrade_notes_declare_no_breaks(self):
+        base = self.commit(V014_UPGRADE)
+        self.commit(RESET)
+
+        self.assertEqual(declarations(V014_UPGRADE), {})
         self.assert_contract('resume', base)
         self.assertFalse(self.summary.exists())
 
@@ -99,13 +158,21 @@ class CheckpointCompatibilityTest(unittest.TestCase):
 
     def test_malformed_declarations_fail(self):
         for body, diagnostic in [
-            ('- Missing marker\n', 'malformed'),
             ('- <!-- checkpoint-break: missing-prose -->\n', 'malformed'),
             ('- Finish first.<!-- checkpoint-break: missing-space -->\n', 'malformed'),
+            ('- Finish first. <!--checkpoint-break: missing-space -->\n', 'malformed'),
             ('- Finish first. <!-- checkpoint-break: contains space -->\n', 'malformed'),
+            ('Finish first. <!-- checkpoint-break: prose -->\n', 'malformed'),
+            (r'A literal \` before <!-- checkpoint-break: prose --> and ` after.', 'malformed'),
+            ('- Main step.\n  - Nested step. <!-- checkpoint-break: nested -->\n', 'malformed'),
+            ('- Main step.\n  - Nested step.\n  Continue nested. <!-- checkpoint-break: nested -->\n', 'malformed'),
+            ('- Finish first. <!--\ncheckpoint-break: multiline -->\n', 'malformed'),
             (FIRST.rstrip() + ' Extra text.\n', 'malformed'),
+            (FIRST + 'Continue the same instruction.\n', 'malformed'),
+            (FIRST + '\n  - Additional step.\n', 'malformed'),
             (FIRST.rstrip() + ' <!-- checkpoint-break: repeated-marker -->\n', 'malformed'),
             (FIRST + FIRST, "duplicate checkpoint break ID 'first'"),
+            (FIRST + HEADING, 'duplicate heading ## Upgrade'),
         ]:
             with self.subTest(body=body), self.assertRaisesRegex(ValueError, diagnostic):
                 declarations(HEADING + body)
