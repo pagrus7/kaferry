@@ -82,7 +82,7 @@ Each extracted archive passes version/commit and file-copy checks. Linux Kafka, 
    ```
 
 6. After the published executable passes all required qualification, promote it with `gh release edit vX.Y.Z --prerelease=false --latest`. Dispatch [container publishing](#container-publishing) for that stable tag. If the tagged build or qualification fails, fix it under a new patch tag. Never move tags or replace published binaries.
-7. In the first PR after promotion, reset `unreleased.md` to `# Kaferry unreleased`, a blank line and an empty `## Changes` section. Carry forward any next-release entries added since the tag.
+7. In the first PR after promotion, reset `unreleased.md` to `# Kaferry unreleased`, a blank line and an empty `## Changes` section. Carry forward any next-release entries added since the tag, and add the previously promoted release to the [qualification catalog](../../src/tests/qualification/releases.json).
 
 Amend the current GitHub body with corrections, known issues or later test results for the released binary. `EDITOR` must name one executable that waits for editing to finish (default `vi`).
 

@@ -21,14 +21,19 @@ class PromotedReleaseTest(unittest.TestCase):
                 gh.assert_called_once_with(['gh', 'api', 'repos/pagrus7/kaferry/releases/latest'], text=True)
 
     def test_selects_the_highest_lower_published_stable_version_across_pages(self):
-        pages = [[release('v0.15.0'), release('v0.14.0', prerelease=True), release('v0.13.0'), release('v0.9.0')],
-                 [release('v0.14.0', draft=True), release('v0.14.0', published_at=None), release('v0.12.0')]]
+        pages = [[release('v0.15.0'), release('v0.14.0', prerelease=True), release('v0.9.0')],
+                 [release('v0.14.0', draft=True), release('v0.14.0', published_at=None), release('v0.13.0')]]
         for candidate in ('v0.15.0', 'v0.15.0-rc.1', 'v0.14.1'):
             with self.subTest(candidate=candidate), patch.object(subprocess, 'check_output',
                     side_effect=[json.dumps(release('v0.15.0')), json.dumps(pages)]) as gh:
                 self.assertEqual('v0.13.0', promoted_release.promoted_tag(candidate))
                 gh.assert_called_with(['gh', 'api', '--paginate', '--slurp',
                                        'repos/pagrus7/kaferry/releases?per_page=100'], text=True)
+
+    def test_published_stable_predecessor_can_be_absent(self):
+        pages = [[release('v0.14.0'), release('v0.13.0-rc.1')]]
+        with patch.object(subprocess, 'check_output', return_value=json.dumps(pages)):
+            self.assertIsNone(promoted_release.published_stable_tag_below((0, 14, 0)))
 
     def test_rejects_missing_stable_baselines(self):
         with patch.object(subprocess, 'check_output', return_value=json.dumps(release('v0.14.0', prerelease=True))):

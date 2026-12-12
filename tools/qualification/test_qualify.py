@@ -24,15 +24,32 @@ from tools.qualification.broker_probe import reconcile, records
 
 class ReleaseQualificationTest(unittest.TestCase):
     def test_promoted_release_uses_committed_notes_and_precedes_older_catalog(self):
-        with patch('tools.ci.checkpoint_compatibility.contract', return_value='resume') as contract:
+        with patch('tools.ci.promoted_release.published_stable_tag_below', return_value='v0.13.0') as previous, \
+             patch('tools.ci.checkpoint_compatibility.contract', return_value='resume') as contract:
             self.assertEqual([('v0.14.0', 'resume'), ('v0.13.0', 'reject-progress'),
                               ('v0.12.0', 'reject-progress'), ('v0.10.0', 'reject-progress'), ('v0.9.0', 'reject')],
                              list(release_contracts('v0.14.0', 'stable-sha').items()))
+            previous.assert_called_once_with((0, 14, 0))
             contract.assert_called_once_with('stable-sha')
 
     def test_catalog_excludes_versions_newer_than_the_baseline_and_deduplicates_it(self):
-        self.assertEqual([('v0.12.0', 'reject-progress'), ('v0.10.0', 'reject-progress'), ('v0.9.0', 'reject')],
-                         list(release_contracts('v0.12.0', 'stable-sha').items()))
+        with patch('tools.ci.promoted_release.published_stable_tag_below', return_value='v0.10.0'):
+            self.assertEqual([('v0.12.0', 'reject-progress'), ('v0.10.0', 'reject-progress'), ('v0.9.0', 'reject')],
+                             list(release_contracts('v0.12.0', 'stable-sha').items()))
+
+    def test_releases_rejects_a_missing_previous_stable_entry_before_download(self):
+        with tempfile.TemporaryDirectory() as folder:
+            args = argparse.Namespace(binary=Path(folder) / 'kaferry', output=Path(folder) / 'evidence')
+            with patch.object(subprocess, 'check_output', return_value='kaferry dev'), \
+                 patch('tools.ci.promoted_release.resolve', return_value=('v0.14.0', 'stable-sha')), \
+                 patch('tools.ci.promoted_release.published_stable_tag_below', return_value='v0.13.0'), \
+                 patch('tools.qualification.qualify.RELEASES', {'v0.12.0': 'reject-progress'}), \
+                 patch('tools.ci.checkpoint_compatibility.contract') as contract, \
+                 patch.object(subprocess, 'run') as run:
+                with self.assertRaisesRegex(ValueError, r'v0\.13\.0.*v0\.14\.0.*maintainer.*declared contract'):
+                    released_binaries(args)
+                run.assert_not_called()
+                contract.assert_not_called()
 
     def test_releases_uses_the_packaged_version_to_exclude_the_candidate(self):
         latest = dict(tag_name='v0.14.0', draft=False, prerelease=False, published_at='2026-11-29T04:04:42Z')
