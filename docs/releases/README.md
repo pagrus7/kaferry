@@ -15,9 +15,9 @@ One sentence describing this release.
 
 ## Upgrade
 
-<!-- Publication generates the first paragraph from the tested checkpoint compatibility results. -->
+<!-- The workflow generates the first paragraph from the tested checkpoint compatibility results. -->
 
-- Required actions, compatibility changes and migration risks. Declare checkpoint breaks here as top-level bullets ending with `<!-- checkpoint-break: unique-id -->`.
+- Required actions, compatibility changes and migration risks. Declare each checkpoint break on one unindented `- ` bullet line, with instructions followed by ` <!-- checkpoint-break: unique-id -->` at the end.
 
 ## Known issues
 
@@ -65,7 +65,7 @@ Each extracted archive passes version/commit and file-copy checks. Linux Kafka, 
 
 1. Check the candidate's source, dependencies and upgrade steps. Finish `unreleased.md` with the candidate heading (`# Kaferry vX.Y.Z`), then validate with `python3 -m tools.release.release_notes vX.Y.Z`. Keep known-issue docs current.
 2. Follow the [review process](../development/reviews/README.md) for required reviews, formatting-only exceptions and PR statuses. Validate changed claims against the tagged implementation and run the appropriate [checks](../../CONTRIBUTING.md#test-targets).
-3. Commit the notes with the release changes. Before tagging, dispatch the release workflow on the candidate branch with publishing disabled and `candidate_version` set to the intended `vX.Y.Z`. This validates the authored notes and embeds the intended version using the publishing build flags. Check that the completed run succeeded and its `headSha` equals the full reviewed commit SHA, including the notes. Manual dispatch defaults to validation without publishing; omitting `candidate_version` uses `validation-COMMIT` instead. The pinned Go toolchain derives main-module version metadata from Git tags, so adding the version tag can change the binary digest even with the same source and explicit version/revision flags. Validation artifacts do not establish qualification of the published binary.
+3. Commit the notes with the release changes. Before tagging, dispatch the release workflow on the candidate branch with publishing disabled and `candidate_version` set to the intended `vX.Y.Z`. This embeds the intended version using the publishing build flags, validates the notes and saves the rendered `release-notes` artifact. Check that the completed run succeeded and its `headSha` equals the full reviewed commit SHA, including the notes. Manual dispatch defaults to validation without publishing; omitting `candidate_version` uses `validation-COMMIT` instead. The pinned Go toolchain derives main-module version metadata from Git tags, so adding the version tag can change the binary digest even with the same source and explicit version/revision flags. Validation artifacts do not establish qualification of the published binary.
 4. Push an annotated `vX.Y.Z` tag on that exact validated commit. A version tag makes the source available to `go install` before archive publication; do not tag a candidate that has not passed validation. The workflow publishes a GitHub prerelease without changing the latest release. Manual publishing does the same and must select that version tag; the workflow verifies that the built commit matches it and rejects a different supplied candidate version.
 5. Check the prerelease body, assets and checksums. Verify the [platform archive contents](#build-and-validation) and that `archive-demo.tar.gz` contains the tutorial SQL, configuration and generated input. Complete [lab preparation](../design/qualification.md#prepare) from a clean checkout of the tag. Download the published assets and verify the archive's provenance against the reviewed commit before extracting it. Below, replace `PLATFORM` with your native platform and `FULL_REVIEWED_COMMIT_SHA` with that commit; use a new `DOWNLOAD` directory. Complete the release's required qualification using this extracted executable through `--binary`, retaining its SHA-256 in the evidence. The example runs the full compatibility matrix; other required qualification scenarios must also pass.
 

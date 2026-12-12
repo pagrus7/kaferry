@@ -85,51 +85,24 @@ class CheckpointCompatibilityTest(unittest.TestCase):
         self.assert_contract('resume', base, reset)
         self.assertFalse(self.summary.exists())
 
-    def test_fenced_example_ignores_headings_and_markers(self):
-        base = self.commit(RESET)
-        self.commit(RESET + '\n' + HEADING + '\n````markdown\n```\n' + HEADING + FIRST + '````\n')
-
-        self.assert_contract('resume', base)
-        self.assertFalse(self.summary.exists())
-
-    def test_container_fences_do_not_hide_real_breaks(self):
-        examples = (
-            '- Parent\n  - Child\n\n    ```markdown\n    ' + SECOND + '    ```\n',
-            '> ~~~markdown\n> ' + SECOND + '> ~~~\n',
-            '- ```markdown\n  ' + SECOND,
-        )
-        for example in examples:
+    def test_fenced_examples_ignore_headings_and_markers(self):
+        for example in (
+            '````markdown\n```\n' + HEADING + SECOND + '````\n',
+            '    ~~~markdown\n# Example\n' + SECOND + '\t~~~\n',
+        ):
             with self.subTest(example=example):
                 self.assertEqual(declarations(HEADING + example + FIRST),
                                  {'first': '- Finish the copy with the old binary.'})
 
-    def test_html_comment_does_not_contain_a_bullet_or_heading(self):
-        self.assertEqual(declarations(HEADING + '<!--\n' + HEADING + FIRST), {})
-
-    def test_comment_in_another_item_does_not_hide_a_break(self):
-        body = '- <!-- An ordinary comment\n' + FIRST
-        self.assertEqual(declarations(HEADING + body), {'first': '- Finish the copy with the old binary.'})
-
-    def test_literal_code_does_not_declare_a_break(self):
-        examples = (
-            '    ' + FIRST,
-            '- Review this example.\n\n      ' + FIRST,
-            'This example uses `<!-- checkpoint-break: example -->`.\n',
-            'This example uses `<!-- checkpoint-break: example -->\nacross a line break`.\n',
-        )
-        for example in examples:
-            with self.subTest(example=example):
-                self.assertEqual(declarations(HEADING + '\n' + example), {})
-
-    def test_bullet_can_end_with_a_marker_after_a_fence(self):
-        example = '- ```markdown\n  ' + SECOND + '  ```\n\n'
-        body = example + '  Finish the copy. <!-- checkpoint-break: first -->\n'
-        self.assertEqual(declarations(HEADING + body), {'first': example + '  Finish the copy.'})
-
     def test_upgrade_allows_prose_and_unmarked_bullets(self):
         body = 'Before upgrading, review these steps.\n\n- Read the notes.\n  - Review settings.\n\n'
-        self.assertEqual(declarations(HEADING + body + ' ' + FIRST),
-                         {'first': ' - Finish the copy with the old binary.'})
+        self.assertEqual(declarations(HEADING + body), {})
+
+    def test_upgrade_ends_at_a_level_one_or_two_heading(self):
+        for heading in ('# Known issues', '## Known issues'):
+            with self.subTest(heading=heading):
+                notes = HEADING + '### Before upgrading\n' + FIRST + heading + '\n' + SECOND
+                self.assertEqual(declarations(notes), {'first': '- Finish the copy with the old binary.'})
 
     def test_v014_upgrade_notes_declare_no_breaks(self):
         base = self.commit(V014_UPGRADE)
@@ -141,11 +114,11 @@ class CheckpointCompatibilityTest(unittest.TestCase):
 
     def test_second_break_in_a_cycle_reports_only_the_new_bullet(self):
         base = self.commit(RESET + '\n' + HEADING + FIRST)
-        self.commit(RESET + '\n' + HEADING + FIRST + SECOND.replace('fresh group.', 'fresh group\n  after the upgrade.'))
+        self.commit(RESET + '\n' + HEADING + FIRST + SECOND)
 
         self.assert_contract('reject-progress', base)
         self.assertEqual(self.summary.read_text(encoding='utf-8'),
-                         '\n' + HEADING + '\n- Start with a fresh group\n  after the upgrade.\n')
+                         '\n' + HEADING + '\n- Start with a fresh group.\n')
 
     def test_unreadable_refs_fail(self):
         base = self.commit(RESET)
@@ -157,22 +130,28 @@ class CheckpointCompatibilityTest(unittest.TestCase):
                 self.assertEqual(result.stdout, '')
 
     def test_malformed_declarations_fail(self):
-        for body, diagnostic in [
-            ('- <!-- checkpoint-break: missing-prose -->\n', 'malformed'),
-            ('- Finish first.<!-- checkpoint-break: missing-space -->\n', 'malformed'),
-            ('- Finish first. <!--checkpoint-break: missing-space -->\n', 'malformed'),
-            ('- Finish first. <!-- checkpoint-break: contains space -->\n', 'malformed'),
-            ('Finish first. <!-- checkpoint-break: prose -->\n', 'malformed'),
-            (r'A literal \` before <!-- checkpoint-break: prose --> and ` after.', 'malformed'),
-            ('- Main step.\n  - Nested step. <!-- checkpoint-break: nested -->\n', 'malformed'),
-            ('- Main step.\n  - Nested step.\n  Continue nested. <!-- checkpoint-break: nested -->\n', 'malformed'),
-            ('- Finish first. <!--\ncheckpoint-break: multiline -->\n', 'malformed'),
-            (FIRST.rstrip() + ' Extra text.\n', 'malformed'),
-            (FIRST + 'Continue the same instruction.\n', 'malformed'),
-            (FIRST + '\n  - Additional step.\n', 'malformed'),
-            (FIRST.rstrip() + ' <!-- checkpoint-break: repeated-marker -->\n', 'malformed'),
+        for body in (
+            '- <!-- checkpoint-break: missing-prose -->\n',
+            '- Finish first.<!-- checkpoint-break: missing-space -->\n',
+            '- Finish first. <!--checkpoint-break: missing-space -->\n',
+            '- Finish first. <!-- checkpoint-break: contains space -->\n',
+            'Finish first. <!-- checkpoint-break: prose -->\n',
+            'See `checkpoint-break` for details.\n',
+            '  ' + FIRST,
+            '+ ' + FIRST[2:],
+            '- Main step.\n  Continue nested. <!-- checkpoint-break: nested -->\n',
+            '- Finish first. <!--\ncheckpoint-break: multiline -->\n',
+            FIRST.rstrip() + ' Extra text.\n',
+            FIRST.rstrip() + ' <!-- checkpoint-break: repeated-marker -->\n',
+        ):
+            with (self.subTest(body=body),
+                  self.assertRaisesRegex(ValueError, 'must end a top-level bullet line under ## Upgrade')):
+                declarations(HEADING + body)
+
+    def test_duplicate_declarations_fail(self):
+        for body, diagnostic in (
             (FIRST + FIRST, "duplicate checkpoint break ID 'first'"),
             (FIRST + HEADING, 'duplicate heading ## Upgrade'),
-        ]:
+        ):
             with self.subTest(body=body), self.assertRaisesRegex(ValueError, diagnostic):
                 declarations(HEADING + body)
