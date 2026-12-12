@@ -16,6 +16,10 @@ def version_key(tag, pattern=STABLE_VERSION):
     return tuple(map(int, match.groups())) if match else None
 
 
+def catalog_contracts_below(baseline_version, catalog):
+    return {tag: contract for tag, contract in catalog.items() if version_key(tag) < baseline_version}
+
+
 def stable_tag(release):
     if not release['draft'] and not release['prerelease'] and release['published_at']:
         return release['tag_name']

@@ -378,7 +378,9 @@ Keep the SQL, named group, configuration, `explain` output, stderr logs and `sta
 
 ## Workers
 
-Kafka-source workers use identical SQL and a dedicated `GROUP`. Use fixed timestamps; `NOW()` can differ. Stop workers before upgrading. Archive captures can use local or shared storage. Replay uses one process per group/checkpoint directory. Rerun unassigned workers to pick up unfinished work.
+Kafka-source workers use identical SQL and a dedicated `GROUP`. Use fixed timestamps; `NOW()` can differ. Archive captures can use local or shared storage. Replay uses one process per group/checkpoint directory. Rerun unassigned workers to pick up unfinished work.
+
+Stop workers before upgrading. Check the release notes for tested version switches. Compatible versions let you [resume the same copy](#resume-or-start-over) using saved Kafka progress or archive replay checkpoints. If Kaferry rejects saved state and stops the copy, follow any migration steps in the release notes before restarting.
 
 ## Monitoring
 
