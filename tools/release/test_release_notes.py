@@ -107,6 +107,14 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertTrue(published.endswith("\n\n" + known))
         self.assertNotIn("intact", published)
 
+    def test_rejects_authored_markup_that_would_hide_upgrade(self):
+        self.prepare_evidence()
+        for markup in ("```markdown", "<!-- unclosed comment"):
+            with self.subTest(markup=markup):
+                self.notes.write_text(f"# Kaferry v1.2.3\n\n## Changes\n\n- A fix.\n\n{markup}\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "cannot add '## Upgrade'"):
+                    read_notes("v1.2.3", self.root, self.evidence)
+
     def test_rejects_missing_failed_or_mismatched_evidence(self):
         self.prepare_evidence()
         self.notes.write_text("# Kaferry v1.2.3\n\n## Changes\n\n- A fix.\n", encoding="utf-8")
@@ -115,6 +123,7 @@ class ReleaseNotesTest(unittest.TestCase):
             ("v0.13.0", None, "missing checkpoint compatibility evidence"),
             ("v0.13.0", {"status": "failed"}, "tests did not pass"),
             ("v0.13.0", {"binary_sha256": "a" * 64}, "candidate digest mismatch"),
+            ("v0.13.0", {"state_contract": "resume"}, "unexpected checkpoint compatibility contract"),
         ):
             with self.subTest(version=version, overrides=overrides):
                 contract = self.catalog.get(version, "resume")

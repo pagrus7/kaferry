@@ -89,7 +89,10 @@ def insert_upgrade(notes, paragraph):
         paragraph = f"{HEADING}\n\n{paragraph}"
     before = "".join(lines[:offset]).rstrip("\n")
     after = "".join(lines[offset:]).lstrip("\n")
-    return f"{before}\n\n{paragraph}\n" + (f"\n{after}" if after else "")
+    published = f"{before}\n\n{paragraph}\n" + (f"\n{after}" if after else "")
+    if upgrade is None and not any(line.heading == HEADING for line in markdown_lines(published)):
+        raise ValueError("cannot add '## Upgrade' inside a code block or HTML comment")
+    return published
 
 
 if __name__ == "__main__":
