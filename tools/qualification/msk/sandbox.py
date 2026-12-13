@@ -33,7 +33,7 @@ def getatt(name, attribute):
     return {'Fn::GetAtt': [name, attribute]}
 
 
-def template(config, run, image, root_device):
+def template(config, run, image, root_device, *, runner_public_ipv4=False):
     account = config['account']
     subnets = config['broker_subnets']
     clusters = [run + '-serverless', run + '-standard']
@@ -94,7 +94,7 @@ def template(config, run, image, root_device):
             'IamInstanceProfile': {'Name': ref('Profile')},
             'MetadataOptions': {'HttpTokens': 'required'},
             'CreditSpecification': {'CpuCredits': 'standard'},
-            'NetworkInterfaces': [{'DeviceIndex': 0, 'AssociatePublicIpAddress': False,
+            'NetworkInterfaces': [{'DeviceIndex': 0, 'AssociatePublicIpAddress': runner_public_ipv4,
                                    'SubnetId': config['runner_subnet'], 'Groups': [ref('RunnerSecurity')]}],
             'BlockDeviceMappings': [{'DeviceName': root_device, 'Ebs': {
                 'DeleteOnTermination': True, 'Encrypted': True, 'VolumeSize': 12, 'VolumeType': 'gp3'}}],

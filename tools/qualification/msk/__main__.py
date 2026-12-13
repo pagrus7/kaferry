@@ -23,6 +23,9 @@ REPOSITORY = 'pagrus7/kaferry'
 FIRST_RELEASE = 'v0.14.0'
 PRICE_LIST = ('https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/'
               'AmazonMSK/current/us-east-1/index.json')
+VPC_PRICE_LIST = ('https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/'
+                  'AmazonVPC/current/us-east-1/index.json')
+OFFLINE_IPV4_PRICE = {'usd_per_hour': '0.005', 'published': '2026-12-10', 'region_price_list': VPC_PRICE_LIST}
 MSK_RATES = {'serverless_cluster': '0.7500', 'standard_broker': '0.0456',
              'serverless_partition': '0.0015', 'standard_storage_gb_month': '0.1000'}
 USAGE_TYPES = dict(zip(MSK_RATES, ('KafkaServerless-ClusterHours', 'Kafka.t3.small',
@@ -51,7 +54,7 @@ def aws(service, operation, *args, data=None, missing=None):
     return json.loads(result.stdout) if result.stdout.strip() else {}
 
 
-def plan(run_id, tag, rates=MSK_RATES, publication='2026-12-07', started=None):
+def plan(run_id, tag, rates=MSK_RATES, publication='2026-12-07', started=None, *, public_ipv4_price=None):
     # Scheduler has one-minute precision. Leave that minute inside the two-hour budget.
     deadline = (started or now()) + timedelta(minutes=119)
     price = {key: Decimal(rate) for key, rate in rates.items()}
@@ -59,26 +62,28 @@ def plan(run_id, tag, rates=MSK_RATES, publication='2026-12-07', started=None):
     partitions = 2 * 24 * price['serverless_partition']
     disks = Decimal(2 * 30) * price['standard_storage_gb_month'] / 730
     allowance = Decimal('0.40')
+    ipv4 = 2 * Decimal(public_ipv4_price['usd_per_hour']) if public_ipv4_price else Decimal(0)
     return dict(run_id=run_id, release=tag, region=REGION, kafka_version=VERSION,
                 resources=dict(serverless_clusters=1, standard_clusters=1, standard_brokers=3,
                                broker_type=BROKER, broker_disk_gib_each=10, broker_azs=3,
                                instances=1, instance_type=RUNNER, root_disk_gib=12,
                                security_groups=2, iam_roles=2, instance_profiles=1,
                                launch_templates=1, stacks=1, expiry_schedules=1,
-                               new_nat_gateways=0, new_buckets=0),
-                estimate=dict(usd=round(float(base + partitions + disks + allowance), 2),
+                               new_nat_gateways=0, new_buckets=0, runner_public_ipv4_addresses=int(bool(public_ipv4_price))),
+                estimate=dict(usd=round(float(base + partitions + disks + allowance + ipv4), 2),
                               base_usd=float(base), partition_hours=48, region_price_list=PRICE_LIST,
                               msk_rates=rates, published=publication,
+                              runner_public_ipv4_usd=float(ipv4), runner_public_ipv4_price=public_ipv4_price,
                               runner_storage_traffic_allowance_usd=float(allowance)),
                 expiry_trigger_at=deadline.replace(microsecond=0).isoformat(),
                 teardown_by=(deadline + timedelta(minutes=1)).replace(microsecond=0).isoformat())
 
 
-def live_prices():
-    with urlopen(PRICE_LIST, timeout=20) as stream:
+def offer_prices(url, usage_types):
+    with urlopen(url, timeout=20) as stream:
         offer = json.load(stream)
     rates = {}
-    for key, usage in USAGE_TYPES.items():
+    for key, usage in usage_types.items():
         values = {dimension['pricePerUnit']['USD']
                   for sku, product in offer['products'].items()
                   if product['attributes'].get('usagetype') == 'USE1-' + usage
@@ -88,6 +93,15 @@ def live_prices():
             raise ValueError(f'expected one nonzero price for {usage}')
         rates[key] = next(iter(values))
     return rates, offer['publicationDate']
+
+
+def live_prices():
+    return offer_prices(PRICE_LIST, USAGE_TYPES)
+
+
+def live_public_ipv4_price():
+    rates, publication = offer_prices(VPC_PRICE_LIST, {'usd_per_hour': 'PublicIPv4:InUseAddress'})
+    return dict(rates, published=publication, region_price_list=VPC_PRICE_LIST)
 
 
 def digest(path):
@@ -138,7 +152,32 @@ def account_check(config):
         raise ValueError('AWS caller account differs from sandbox configuration')
 
 
-def preflight(config, run):
+def require_public_runner_route(config, subnet):
+    tables = aws('ec2', 'describe-route-tables', '--filters', f"Name=vpc-id,Values={config['vpc']}")['RouteTables']
+    subnet_id = subnet['SubnetId']
+    associated = [table for table in tables
+                  if any(row.get('SubnetId') == subnet_id for row in table.get('Associations', []))]
+    effective = associated or [table for table in tables if any(row.get('Main') for row in table.get('Associations', []))]
+    if len(effective) != 1 or not any(route.get('DestinationCidrBlock') == '0.0.0.0/0' and
+                                     route.get('State') == 'active' and route.get('GatewayId', '').startswith('igw-')
+                                     for route in effective[0].get('Routes', [])):
+        raise ValueError('public IPv4 runner subnet requires an active IPv4 default route to an internet gateway')
+    mode = subnet.get('BlockPublicAccessStates', {}).get('InternetGatewayBlockMode', 'off')
+    if mode == 'off':
+        return
+    ec2_arn = f"arn:aws:ec2:{REGION}:{config['account']}:"
+    subnet_arn = ec2_arn + 'subnet/' + subnet_id
+    vpc_arn = ec2_arn + 'vpc/' + config['vpc']
+    exclusions = aws('ec2', 'describe-vpc-block-public-access-exclusions', '--filters',
+                     f'Name=resource-arn,Values={subnet_arn},{vpc_arn}')['VpcBlockPublicAccessExclusions']
+    active = {row['ResourceArn']: row['InternetGatewayExclusionMode'] for row in exclusions
+              if row['State'] in ('create-complete', 'update-complete')}
+    modes = {'allow-bidirectional', 'allow-egress'} if mode == 'block-bidirectional' else {'allow-bidirectional'}
+    if active.get(subnet_arn, active.get(vpc_arn)) not in modes:
+        raise ValueError('VPC Block Public Access disallows the runner internet gateway path')
+
+
+def preflight(config, run, *, runner_public_ipv4=False):
     if stack_info(run):
         raise ValueError('run stack already exists')
     subnets = config['broker_subnets']
@@ -150,6 +189,8 @@ def preflight(config, run):
             any(row['VpcId'] != config['vpc'] or row['State'] != 'available' or
                 row['AvailableIpAddressCount'] < 4 for row in rows.values())):
         raise ValueError('need three supported broker AZs and available subnets in the same sandbox VPC')
+    if runner_public_ipv4:
+        require_public_runner_route(config, rows[config['runner_subnet']])
     versions = aws('kafka', 'list-kafka-versions')['KafkaVersions']
     if not any(row['Version'] == VERSION and row['Status'] == 'ACTIVE' for row in versions):
         raise ValueError(f'MSK Kafka {VERSION} is unavailable in {REGION}')
@@ -157,7 +198,7 @@ def preflight(config, run):
     image = aws('ssm', 'get-parameter', '--name',
                 '/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64')['Parameter']['Value']
     ami = aws('ec2', 'describe-images', '--image-ids', image)['Images'][0]
-    body = json.dumps(template(config, run, image, ami['RootDeviceName']))
+    body = json.dumps(template(config, run, image, ami['RootDeviceName'], runner_public_ipv4=runner_public_ipv4))
     aws('cloudformation', 'validate-template', '--template-body', body)
     return body
 
@@ -298,7 +339,7 @@ def transfer(config, run, name, path, upload=False):
                    '--expected-bucket-owner', config['account'], str(path), missing=r'\(NoSuchKey\)')
 
 
-def run_attempt(config, run, tag, output):
+def run_attempt(config, run, tag, output, *, runner_public_ipv4=False):
     os.umask(0o077)
     output.mkdir(parents=True)
     report = dict(run_id=run, region=REGION, release=tag, status='inconclusive', stage='identity')
@@ -312,9 +353,10 @@ def run_attempt(config, run, tag, output):
         report.update(verify_release(tag), harness_commit=commit, harness_dirty=False)
         write(output / 'controller.json', report)
         report['stage'] = 'preflight'
-        body = preflight(config, run)
+        body = preflight(config, run, runner_public_ipv4=runner_public_ipv4)
         rates, publication = live_prices()
-        proposed = plan(run, tag, rates, publication)
+        ipv4_price = live_public_ipv4_price() if runner_public_ipv4 else None
+        proposed = plan(run, tag, rates, publication, public_ipv4_price=ipv4_price)
         report.update(proposed, stage='expiry-scheduling')
         write(output / 'controller.json', report)
         print(json.dumps(proposed, indent=2), flush=True)
@@ -370,6 +412,9 @@ def main():
             command.add_argument('--run-id', required=True)
         if action in ('plan', 'verify-release', 'execute'):
             command.add_argument('--release', default=FIRST_RELEASE)
+        if action in ('plan', 'execute'):
+            command.add_argument('--runner-public-ipv4', action='store_true',
+                                 help='assign one temporary public IPv4 address to the runner, with no inbound rules')
         if action in ('execute', 'collect', 'destroy', 'verify-cleanup'):
             command.add_argument('--config', type=Path, required=True)
         if action in ('execute', 'collect'):
@@ -382,7 +427,8 @@ def main():
     if hasattr(args, 'release') and not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', args.release):
         parser.error('release must be an explicit stable tag such as v0.14.0')
     if args.action == 'plan':
-        result = plan(args.run_id, args.release)
+        result = plan(args.run_id, args.release,
+                      public_ipv4_price=OFFLINE_IPV4_PRICE if args.runner_public_ipv4 else None)
     elif args.action == 'verify-release':
         result = verify_release(args.release)
     else:
@@ -391,7 +437,7 @@ def main():
         run = args.run_id
         if args.action == 'execute':
             signal.signal(signal.SIGTERM, interrupted)
-            return run_attempt(config, run, args.release, args.output)
+            return run_attempt(config, run, args.release, args.output, runner_public_ipv4=args.runner_public_ipv4)
         if args.action == 'collect':
             os.umask(0o077)
             args.output.mkdir(parents=True)
