@@ -168,13 +168,16 @@ def require_public_runner_route(config, subnet):
         raise ValueError('public IPv4 runner subnet requires an active IPv4 default route to an internet gateway')
     mode = subnet.get('BlockPublicAccessStates', {}).get('InternetGatewayBlockMode')
     if mode is None:
+        if subnet.get('OwnerId') != config['account']:
+            raise ValueError('could not verify VPC Block Public Access for the non-owned runner subnet')
         options = aws('ec2', 'describe-vpc-block-public-access-options').get('VpcBlockPublicAccessOptions', {})
         mode = options.get('InternetGatewayBlockMode')
     if mode == 'off':
         return
     if mode not in ('block-ingress', 'block-bidirectional'):
         raise ValueError('could not verify VPC Block Public Access mode for the runner')
-    ec2_arn = f"arn:aws:ec2:{REGION}:{config['account']}:"
+    owner = subnet.get('OwnerId', config['account'])
+    ec2_arn = f'arn:aws:ec2:{REGION}:{owner}:'
     subnet_arn = ec2_arn + 'subnet/' + subnet_id
     vpc_arn = ec2_arn + 'vpc/' + config['vpc']
     exclusions = aws('ec2', 'describe-vpc-block-public-access-exclusions', '--filters',

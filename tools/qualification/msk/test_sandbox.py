@@ -56,13 +56,21 @@ class PublicRunnerTests(unittest.TestCase):
 
     @patch.object(controller, 'aws')
     def test_missing_subnet_mode_requires_regional_block_public_access_evidence(self, aws):
-        subnet = {'SubnetId': CONFIG['runner_subnet']}
+        subnet = {'SubnetId': CONFIG['runner_subnet'], 'OwnerId': CONFIG['account']}
         tables = {'RouteTables': [{'Associations': [{'Main': True}], 'Routes': [INTERNET_ROUTE]}]}
         aws.side_effect = [tables, {}, tables, {'VpcBlockPublicAccessOptions': {'InternetGatewayBlockMode': 'off'}}]
         with self.assertRaisesRegex(ValueError, 'could not verify VPC Block Public Access'):
             controller.require_public_runner_route(CONFIG, subnet)
         controller.require_public_runner_route(CONFIG, subnet)
         self.assertEqual(aws.call_args.args, ('ec2', 'describe-vpc-block-public-access-options'))
+
+    @patch.object(controller, 'aws')
+    def test_caller_regional_mode_cannot_validate_a_shared_subnet(self, aws):
+        subnet = {'SubnetId': CONFIG['runner_subnet'], 'OwnerId': '210987654321'}
+        aws.return_value = {'RouteTables': [{'Associations': [{'Main': True}], 'Routes': [INTERNET_ROUTE]}]}
+        with self.assertRaisesRegex(ValueError, 'non-owned runner subnet'):
+            controller.require_public_runner_route(CONFIG, subnet)
+        self.assertEqual(aws.call_count, 1)
 
     @patch.object(controller, 'aws')
     def test_gateway_route_alone_does_not_override_vpc_block_public_access(self, aws):
