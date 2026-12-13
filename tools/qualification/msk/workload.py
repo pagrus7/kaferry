@@ -354,15 +354,16 @@ class Lab:
                         def at_tip():
                             nonlocal last_progress
                             exposure.poll()
-                            try:
-                                last_progress = self.positions(source, src, timeout=min(5, remaining()))
-                            except (self.kafka.KafkaException, Inconclusive):
-                                return False
-                            return last_progress == ends
+                            sample = exposure.sample('drain', deadline)
+                            if 'committed' in sample:
+                                last_progress = sample['committed']
+                                if any((position or 0) > end for position, end in zip(last_progress, ends)):
+                                    raise CheckFailure('drain observed source progress beyond acknowledged input')
+                            return 'ends' in sample and last_progress == ends
 
                         if not eventually(at_tip, remaining()):
-                            if last_progress is None:
-                                raise Inconclusive('independent source commits were unavailable during drain')
+                            if last_progress is None or last_progress == ends:
+                                raise Inconclusive('independent progress evidence was unavailable during drain')
                             raise CheckFailure('drain deadline expired before the source commits reached acknowledged ends')
                         stop(process, remaining(), exposure.poll)
                         before = self.read(1, dst)
@@ -503,18 +504,30 @@ class Exposure:
         while not ends.issubset(self.observed_at) and time.monotonic() < deadline:
             self.poll()
 
-    def sample(self, reason):
+    def sample(self, reason, deadline=None):
+        def budget(seconds):
+            if deadline is None:
+                return seconds
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise Inconclusive('progress sampling reached the deadline')
+            return min(seconds, remaining)
+
         sample = dict(reason=reason)
         try:
-            sample.update(committed=self.lab.positions(self.source, self.src), committed_at=stamp())
-            sample['ends'] = [
-                self.sink.get_watermark_offsets(self.lab.topic_partition(self.dst, p), timeout=2,
-                                                cached=False)[1] for p in range(PARTITIONS)]
-            sample['ends_observed_at'] = stamp()
-        except (self.lab.kafka.KafkaException, Inconclusive, TypeError):
+            sample.update(committed=self.lab.positions(self.source, self.src, timeout=budget(5)), committed_at=stamp())
+            ends = []
+            for p in range(PARTITIONS):
+                watermark = self.sink.get_watermark_offsets(self.lab.topic_partition(self.dst, p),
+                                                            timeout=budget(2), cached=False)
+                if watermark is None:
+                    raise Inconclusive('destination watermark query returned no offsets')
+                ends.append(watermark[1])
+            sample.update(ends=ends, ends_observed_at=stamp())
+        except (self.lab.kafka.KafkaException, Inconclusive):
             sample['unavailable_at'] = stamp()
         self.result['progress_samples'].append(sample)
-        return sample if 'ends' in sample else None
+        return sample
 
     def renew(self, result):
         path = self.lab.private / 'continuous-credentials' / 'credential-events.jsonl'
@@ -575,7 +588,7 @@ class Exposure:
                     (datetime.now(timezone.utc) - datetime.fromisoformat(activity['observed_at'])).total_seconds() > 5):
                 return
             sample = self.sample('before-reboot')
-            if (sample is None or sample['committed'][p] is None or
+            if ('ends' not in sample or sample['committed'][p] is None or
                     (datetime.now(timezone.utc) - datetime.fromisoformat(activity['observed_at'])).total_seconds() > 5):
                 return
             result.update(partition=p, before=observed, before_delivery=activity,
@@ -606,7 +619,7 @@ class Exposure:
             row = self.workload.acknowledged.get(latest['id'])
             if row and row['partition'] == p and row['submitted_at'] > result['healthy']['at']:
                 sample = self.sample('after-reboot')
-                if sample is None:
+                if 'ends' not in sample:
                     return
                 positions = sample['committed']
                 during = [ack['id'] for ack in self.workload.acknowledged.copy().values()
