@@ -131,7 +131,7 @@ def wait_topic_ready(admin, name, partitions, replicated, observations):
         time.sleep(min(0.1, remaining()))
 
 
-def client_properties(properties, region):
+def client_properties(properties, region, aws_profile=None):
     result = dict(properties)
     if result.get('sasl.mechanism') == 'AWS_MSK_IAM':
         if not region:
@@ -142,7 +142,10 @@ def client_properties(properties, region):
             raise ValueError('install src/tests/qualification/requirements-cloud.txt for the independent MSK client')
         result['sasl.mechanism'] = 'OAUTHBEARER'
         def token(_):
-            value, expiration = MSKAuthTokenProvider.generate_auth_token(region)
+            if aws_profile:
+                value, expiration = MSKAuthTokenProvider.generate_auth_token_from_profile(region, aws_profile)
+            else:
+                value, expiration = MSKAuthTokenProvider.generate_auth_token(region)
             return value, expiration / 1000
         result['oauth_cb'] = token
     return result
@@ -209,8 +212,9 @@ def run_probe(args):
         raise ValueError('replicated fixture smoke does not accept external configuration')
     source = config.get('source', {'bootstrap.servers': args.source})
     destination = config.get('destination', {'bootstrap.servers': args.destination})
-    fixture_source = client_properties(config.get('fixture_source', source), config.get('aws_region'))
-    fixture_destination = client_properties(config.get('fixture_destination', destination), config.get('aws_region'))
+    fixture_auth = config.get('aws_region'), config.get('fixture_aws_profile')
+    fixture_source = client_properties(config.get('fixture_source', source), *fixture_auth)
+    fixture_destination = client_properties(config.get('fixture_destination', destination), *fixture_auth)
     if args.replicated:
         source = {'bootstrap.servers': args.copier_source}
         destination = {'bootstrap.servers': args.copier_destination}

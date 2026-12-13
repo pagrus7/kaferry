@@ -1,0 +1,91 @@
+"""Protect the evidence checks against false passes."""
+
+import unittest
+from unittest.mock import patch
+
+from tools.qualification.broker_probe import ArchiveMessage
+from tools.qualification.msk import __main__ as controller
+from tools.qualification.msk.oracle import affected, check_smoke, reconcile_stream, renewal_proof, SMOKE_COUNTS
+from tools.qualification.msk.workload import row
+
+
+def time_at(minute):
+    return f'2026-12-01T00:{minute:02d}:00+00:00'
+
+
+class Message(ArchiveMessage):
+    def __init__(self, record, offset):
+        super().__init__(dict(record, source={'partition': record['partition']}, headers=[
+            {'key': key.encode(), 'value': value} for key, value in record['headers']]))
+        self.destination_offset = offset
+
+    def offset(self):
+        return self.destination_offset
+
+
+class EvidenceTests(unittest.TestCase):
+    def test_smoke_rejects_self_consistent_short_counts(self):
+        cases = [dict(name=name, expected=count, verified=count, missing=0, duplicates=0, corrupted=0)
+                 for name, count in SMOKE_COUNTS.items()]
+        probe = dict(status='passed', binary_sha256='verified', source_cluster='a', destination_cluster='b', cases=cases)
+        check_smoke(probe, 'verified', ('a', 'b'))
+        cases[0].update(expected=6, verified=6)
+        with self.assertRaisesRegex(ValueError, 'all 15'):
+            check_smoke(probe, 'verified', ('a', 'b'))
+
+    def test_renewal_needs_the_same_process_a_reset_and_post_expiry_delivery(self):
+        process = dict(pid=101, start_ticks=234)
+        refresh = dict(process, generation=2, returned_at=time_at(16), expires_at=time_at(30))
+        proof = [refresh], process, time_at(15), time_at(16), time_at(17), True, 1, 0
+        self.assertEqual(renewal_proof(*proof), refresh)
+        for index, wrong in ((1, dict(process, start_ticks=235)), (3, time_at(14)), (4, time_at(15)),
+                             (5, False), (6, 0), (7, 1)):
+            with self.subTest(index=index):
+                candidate = list(proof)
+                candidate[index] = wrong
+                self.assertIsNone(renewal_proof(*candidate))
+
+    def test_reboot_receipt_needs_an_effect_on_the_selected_replica(self):
+        before = dict(leader=1, isr=[1, 2, 3], replicas=[1, 2, 3])
+        self.assertFalse(affected(before, before))
+        self.assertFalse(affected(before, None))
+        self.assertFalse(affected(before, dict(before, isr=[1, 2])))
+        self.assertTrue(affected(before, dict(before, leader=2)))
+        self.assertTrue(affected(before, dict(before, isr=[2, 3])))
+
+    def test_stream_rejects_loss_reordering_corruption_and_overcommit(self):
+        expected = [dict(row(n), offset=n // 4) for n in range(8)]
+        messages = [Message(record, record['offset']) for record in expected]
+        ends = [2, 2, 2, 2]
+        self.assertEqual(reconcile_stream(messages, expected, ends, [], {})['verified'], 8)
+        for observed, committed in ((messages[1:], ends), (list(reversed(messages)), ends),
+                                    (messages[:-1], ends), (messages, [3, 2, 2, 2]),
+                                    ([Message(dict(expected[0], value=b'changed'), 0), *messages[1:]], ends)):
+            with self.subTest(committed=committed, observed=len(observed)):
+                with self.assertRaises(ValueError):
+                    reconcile_stream(observed, expected, committed, [], {})
+
+    def test_replay_needs_reassignment_between_observations(self):
+        expected = [dict(row(n), offset=0) for n in range(4)]
+        messages = [Message(record, 0) for record in expected] + [Message(expected[0], 1)]
+        assignments = [dict(partition=0, position=0, time=time_at(1)),
+                       dict(partition=0, position=0, time=time_at(3))]
+        sightings = {(0, 0): time_at(2), (0, 1): time_at(4)}
+        self.assertEqual(reconcile_stream(messages, expected, [1]*4, assignments, sightings)['duplicates'], 1)
+        for events, times in ((assignments[:1], sightings), (assignments, {}), (assignments, {(0, 0): time_at(4),
+                                                                                             (0, 1): time_at(5)})):
+            with self.subTest(times=times):
+                with self.assertRaisesRegex(ValueError, 'unsaved replay window'):
+                    reconcile_stream(messages, expected, [1]*4, events, times)
+
+    @patch.object(controller, 'aws')
+    @patch.object(controller, 'stack_info', return_value=None)
+    def test_missing_stack_does_not_prove_storage_cleanup(self, _stack, aws):
+        aws.side_effect = [{'ClusterInfoList': []}, {'Reservations': []}, {'Volumes': [{'VolumeId': 'vol-123'}]}]
+        result = controller.cleanup_state('kaferry-msk-rehearsal')
+        self.assertFalse(result['cleared'])
+        self.assertEqual(result['remaining_root_volumes'], 1)
+
+
+if __name__ == '__main__':
+    unittest.main()
