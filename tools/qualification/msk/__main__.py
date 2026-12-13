@@ -341,6 +341,7 @@ def run_attempt(config, run, tag, output):
             if created:
                 # Begin deletion before collecting the last durable report. The evidence bucket
                 # belongs to the sandbox and survives deletion of the run stack.
+                report['cleanup'] = {'status': 'unverified'}
                 report['cleanup'] = destroy(run)
         finally:
             try:

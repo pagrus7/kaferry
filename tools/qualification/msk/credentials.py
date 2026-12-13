@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import signal
 import socket
+import stat
 import subprocess
 import sys
 
@@ -20,6 +21,10 @@ def process_identity(pid):
 
 
 def credential_process(directory, role, run):
+    # The AWS SDK reads this protocol response on a pipe. Refuse an interactive
+    # terminal or a file so a manual invocation cannot disclose credentials.
+    if not stat.S_ISFIFO(os.fstat(1).st_mode):
+        raise ValueError('credential_process requires the AWS SDK response pipe')
     # Authenticate the helper to STS using the runner's fixture instance profile.
     for name in list(os.environ):
         if name.startswith('AWS_'):
@@ -52,7 +57,9 @@ def credential_process(directory, role, run):
                      returned_at=datetime.now(timezone.utc).isoformat())
         with (directory / 'credential-events.jsonl').open('a') as events:
             events.write(json.dumps(event) + '\n')
-        print(json.dumps(session['credentials']))
+        with os.fdopen(os.dup(1), 'w') as response:
+            json.dump(session['credentials'], response)
+            response.write('\n')
 
 
 def endpoint(value, family):

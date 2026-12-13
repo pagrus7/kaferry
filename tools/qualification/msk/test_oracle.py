@@ -5,7 +5,10 @@ from unittest.mock import patch
 
 from tools.qualification.broker_probe import ArchiveMessage
 from tools.qualification.msk import __main__ as controller
-from tools.qualification.msk.oracle import affected, check_smoke, reconcile_stream, renewal_proof, SMOKE_COUNTS
+from tools.qualification.msk.oracle import (
+    SMOKE_COUNTS, CheckFailure, Inconclusive, affected, check_smoke, destination_write_denied,
+    reconcile_stream, renewal_proof, resume_assignments, verify_progress,
+)
 from tools.qualification.msk.workload import row
 
 
@@ -71,12 +74,41 @@ class EvidenceTests(unittest.TestCase):
         assignments = [dict(partition=0, position=0, time=time_at(1)),
                        dict(partition=0, position=0, time=time_at(3))]
         sightings = {(0, 0): time_at(2), (0, 1): time_at(4)}
-        self.assertEqual(reconcile_stream(messages, expected, [1]*4, assignments, sightings)['duplicates'], 1)
-        for events, times in ((assignments[:1], sightings), (assignments, {}), (assignments, {(0, 0): time_at(4),
-                                                                                             (0, 1): time_at(5)})):
-            with self.subTest(times=times):
-                with self.assertRaisesRegex(ValueError, 'unsaved replay window'):
-                    reconcile_stream(messages, expected, [1]*4, events, times)
+        samples = [dict(committed_at=time_at(2), committed=[0]*4)]
+        accepted = reconcile_stream(messages, expected, [1]*4, assignments, sightings, samples)
+        self.assertEqual(accepted['duplicates'], 1)
+        with self.assertRaisesRegex(CheckFailure, 'unsaved replay window'):
+            reconcile_stream(messages, expected, [1]*4, assignments[:1], sightings, samples)
+        with self.assertRaises(Inconclusive):
+            reconcile_stream(messages, expected, [1]*4, assignments, {}, samples)
+        samples[0]['committed'][0] = 1
+        with self.assertRaisesRegex(CheckFailure, 'below independently sampled commits'):
+            reconcile_stream(messages, expected, [1]*4, assignments, sightings, samples)
+
+    def test_later_output_does_not_repair_a_sampled_overcommit(self):
+        records = [dict(row(0), offset=0), dict(row(4), offset=1)]
+        messages = [Message(records[0], 0), Message(records[1], 1)]
+        sample = dict(committed=[1, 0, 0, 0], ends=[1, 0, 0, 0])
+        verify_progress(messages, records, [sample])
+        self.assertEqual(sample['confirmed'], [1, 0, 0, 0])
+        sample['committed'][0] = 2
+        with self.assertRaisesRegex(CheckFailure, 'exceeded its independently confirmed'):
+            verify_progress(messages, records, [sample])
+
+    def test_source_authorization_does_not_count_as_denied_produce(self):
+        logs = '{"msg":"copy summary","submitted":1,"confirmed":0}\n'
+        error = 'TOPIC_AUTHORIZATION_FAILED: Not authorized to access topics.'
+        self.assertTrue(destination_write_denied(logs + error))
+        self.assertFalse(destination_write_denied(logs + 'poll source: ' + error))
+        self.assertFalse(destination_write_denied(error))
+
+    def test_empty_rerun_must_assign_the_verified_positions(self):
+        assignments = [dict(partition=p, position=10) for p in range(4)]
+        self.assertTrue(resume_assignments(assignments, [10]*4))
+        self.assertFalse(resume_assignments(assignments[:3], [10]*4))
+        assignments[0]['position'] += 1
+        with self.assertRaisesRegex(CheckFailure, 'different from verified progress'):
+            resume_assignments(assignments, [10]*4)
 
     @patch.object(controller, 'aws')
     @patch.object(controller, 'stack_info', return_value=None)

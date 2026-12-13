@@ -1,7 +1,9 @@
 """Evidence checks for managed-service qualification."""
 
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from datetime import datetime
+import json
 
 from tools.qualification.broker_probe import reconcile
 
@@ -63,7 +65,78 @@ def verify_records(messages, expected):
         raise CheckFailure(str(error)) from error
 
 
-def reconcile_stream(messages, expected, committed, assignments, observed_at):
+def destination_write_denied(log):
+    lines = log.strip().splitlines()
+    if not lines or not lines[-1].startswith('TOPIC_AUTHORIZATION_FAILED:'):
+        return False
+    summaries = [event for event in log_events(lines) if event.get('msg') == 'copy summary']
+    return bool(summaries and summaries[-1]['submitted'] == 1 and summaries[-1]['confirmed'] == 0)
+
+
+def log_events(lines):
+    for line in lines:
+        if not line.startswith('{'):
+            continue
+        try:
+            yield json.loads(line)
+        except json.JSONDecodeError:
+            continue
+
+
+def resume_assignments(assignments, ends):
+    if any(event['partition'] not in range(PARTITIONS) or event['position'] != ends[event['partition']]
+           for event in assignments):
+        raise CheckFailure('same-group rerun assigned a position different from verified progress')
+    return {event['partition'] for event in assignments} == set(range(PARTITIONS))
+
+
+def verify_progress(messages, expected, samples):
+    # Destination offsets were captured after each commit query. An append
+    # after a capture cannot extend that sample's confirmed source prefix.
+    source = {record['id']: record['offset'] for record in expected}
+    cuts = [[] for _ in range(PARTITIONS)]
+    for message in messages:
+        partition = cuts[message.partition()]
+        prefix = partition[-1][1] if partition else 0
+        partition.append((message.offset(), max(prefix, source[identity(message)] + 1)))
+    for sample in samples:
+        if 'ends' not in sample:
+            continue
+        confirmed = []
+        for partition, (entries, end) in enumerate(zip(cuts, sample['ends'])):
+            index = bisect_left(entries, end, key=lambda item: item[0])
+            confirmed.append(entries[index-1][1] if index else 0)
+            if end and (not entries or entries[-1][0] < end-1):
+                raise Inconclusive('the final destination read did not include a captured observation')
+            if (sample['committed'][partition] or 0) > confirmed[-1]:
+                sample.update(unsafe_partition=partition, confirmed=confirmed)
+                raise CheckFailure('sampled committed position exceeded its independently confirmed destination prefix')
+        sample['confirmed'] = confirmed
+
+
+def replay_assignment(candidates, offset, end, first_seen, repeated_seen, partition, samples):
+    starts = [event for event in candidates if event[0] == offset]
+    if not starts or end - offset > PARTITION_CAP:
+        raise CheckFailure('duplicate outside an observed unsaved replay window')
+    if not first_seen or not repeated_seen:
+        raise Inconclusive('destination observer missed a replay sighting')
+    first_seen, repeated_seen = map(datetime.fromisoformat, (first_seen, repeated_seen))
+    assignment = next((event for event in starts if first_seen < datetime.fromisoformat(event[1]) < repeated_seen), None)
+    if assignment is None:
+        if all(datetime.fromisoformat(event[1]) >= repeated_seen for event in starts):
+            raise CheckFailure('duplicate observed before its replay assignment')
+        raise Inconclusive('destination observer could not bracket the replay assignment')
+    when = datetime.fromisoformat(assignment[1])
+    floors = [sample['committed'][partition] or 0 for sample in samples
+              if 'committed_at' in sample and datetime.fromisoformat(sample['committed_at']) <= when]
+    if floors and offset < max(floors):
+        raise CheckFailure('duplicate replayed a source offset below independently sampled commits')
+    if not floors:
+        raise Inconclusive('no independent source commits were sampled before the replay assignment')
+    return assignment
+
+
+def reconcile_stream(messages, expected, committed, assignments, observed_at, samples=()):
     wanted = {record['id']: record for record in expected}
     positions = [0] * PARTITIONS
     duplicates = Counter()
@@ -96,12 +169,8 @@ def reconcile_stream(messages, expected, committed, assignments, observed_at):
             # Check repeated payload and routing with the same independent checker as unique output.
             verify_records([message], [record])
             if partition not in replay:
-                assignment = next((event for event in repeats[partition] if event[0] == offset and
-                                   first_observed[number] and observed and
-                                   datetime.fromisoformat(first_observed[number]) < datetime.fromisoformat(event[1]) <
-                                   datetime.fromisoformat(observed)), None)
-                if not assignment or positions[partition] - offset > PARTITION_CAP:
-                    raise CheckFailure('duplicate outside an observed unsaved replay window')
+                assignment = replay_assignment(repeats[partition], offset, positions[partition],
+                                               first_observed[number], observed, partition, samples)
                 repeats[partition].remove(assignment)
                 replay[partition] = offset
                 replay_windows.append(dict(partition=partition, from_position=offset,

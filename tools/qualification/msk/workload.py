@@ -8,7 +8,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shlex
 import signal
 import subprocess
@@ -23,7 +22,8 @@ from tools.qualification.broker_probe import (
 )
 from .credentials import kafka_sockets, process_identity, reset_connections
 from .oracle import (
-    PARTITION_CAP, PARTITIONS, CheckFailure, Inconclusive, affected, check_smoke, identity, reconcile_stream, renewal_proof,
+    PARTITION_CAP, PARTITIONS, CheckFailure, Inconclusive, affected, check_smoke, destination_write_denied,
+    identity, log_events, reconcile_stream, renewal_proof, resume_assignments, verify_progress,
 )
 from .sandbox import BROKER, REGION, VERSION
 
@@ -222,13 +222,25 @@ class Lab:
         finally:
             consumer.close()
 
-    def positions(self, observer, topic):
-        positions = observer.committed([self.topic_partition(topic, p) for p in range(PARTITIONS)], timeout=5)
+    def positions(self, observer, topic, timeout=5):
+        positions = observer.committed([self.topic_partition(topic, p) for p in range(PARTITIONS)], timeout=timeout)
         if ({position.partition for position in positions} != set(range(PARTITIONS)) or
                 any(position.error for position in positions)):
             raise Inconclusive('independent observer could not read group offsets')
         return [position.offset if position.offset >= 0 else None
                 for position in sorted(positions, key=lambda pos: pos.partition)]
+
+    def wait_positions(self, observer, topic):
+        def sample():
+            try:
+                return self.positions(observer, topic)
+            except self.kafka.KafkaException:
+                return None
+
+        positions = eventually(sample, 20)
+        if positions is None:
+            raise Inconclusive('independent observer could not reach the group coordinator')
+        return positions
 
     def read(self, side, topic):
         return list(read_topic(self.kafka.Consumer, self.topic_partition, self.fixture[side], topic, PARTITIONS))
@@ -252,7 +264,7 @@ class Lab:
         profile = credentials / 'aws-config'
         command = shlex.join([sys.executable, '-m', 'tools.qualification.msk.credentials',
                               str(credentials), self.args.copier_role, self.args.run_id])
-        profile.write_text(f'[profile renewal]\nregion={REGION}\ncredential_process={command}\n')
+        profile.write_text(f'[profile renewal]\nregion={REGION}\ncredential_process=exec {command}\n')
         env = dict(self.environment('renewal'), AWS_CONFIG_FILE=str(profile), AWS_EC2_METADATA_DISABLED='true')
         with log_path.open('w') as log:
             process = subprocess.Popen([str(self.args.binary), 'run', '-c', str(conf), '-f', str(query)],
@@ -274,14 +286,14 @@ class Lab:
             raise Inconclusive('source was not independently seeded for the denied write')
         attempted = workload.acknowledged[0]
         with self.consumer(0, group) as observer:
-            before = self.positions(observer, src)
+            before = self.wait_positions(observer, src)
             with self.copier('denied', src, dst, group, False) as (process, path):
                 try:
                     result['cli_exit'] = process.wait(timeout=90)
                 except subprocess.TimeoutExpired:
                     result['cli_exit'] = 'timeout'
-                result['topic_authorization_failed'] = bool(re.search(r'\bTOPIC_AUTHORIZATION_FAILED\b', path.read_text()))
-            result.update(before=before, after=self.positions(observer, src),
+                result['produce_authorization_failed'] = destination_write_denied(path.read_text())
+            result.update(before=before, after=self.wait_positions(observer, src),
                           destination_count=len(self.read(1, dst)), attempted_partition=attempted['partition'],
                           attempted_offset=attempted['offset'])
         if any(p is not None for p in before):
@@ -290,7 +302,7 @@ class Lab:
                 position is not None and position > (attempted['offset'] if partition == attempted['partition'] else 0)
                 for partition, position in enumerate(result['after']))):
             raise CheckFailure('denied write reached the destination or advanced source progress past the attempted record')
-        if result['cli_exit'] != 1 or not result['topic_authorization_failed']:
+        if result['cli_exit'] != 1 or not result['produce_authorization_failed']:
             raise Inconclusive('the CLI did not report a destination produce authorization failure')
 
     def partition(self, topic, index):
@@ -309,11 +321,15 @@ class Lab:
         result.update(partitions=PARTITIONS, rate_per_second=RATE, requested_seconds=SECONDS,
                       partitioning='PRESERVE', replication_factor=3, min_insync_replicas=2,
                       partition_record_cap=PARTITION_CAP, drain_budget_seconds=DRAIN_SECONDS,
-                      renewal={'status': 'inconclusive'}, reboot={'status': 'inconclusive'})
+                      renewal={'status': 'inconclusive'}, reboot={'status': 'inconclusive'}, progress_samples=[])
         workload = Input(self.producer(), src)
         try:
             with self.consumer(0, group) as source, self.consumer(1, 'qualification-check-' + uuid.uuid4().hex) as sink:
                 sink.assign([self.topic_partition(dst, p, 0) for p in range(PARTITIONS)])
+                if self.wait_positions(source, src) != [None] * PARTITIONS:
+                    raise Inconclusive('continuous copy group was not initially fresh')
+                result['progress_samples'].append(dict(reason='fresh-group', committed_at=stamp(),
+                                                       committed=[None] * PARTITIONS))
                 with self.copier('continuous', src, dst, group, True) as (process, log):
                     process_id = process_identity(process.pid)
                     workload.thread.start()
@@ -330,25 +346,43 @@ class Lab:
                         for record in expected:
                             p = record['partition']
                             ends[p] = max(ends[p], record['offset'] + 1)
-                        deadline = time.monotonic() + DRAIN_SECONDS
+                        deadline = workload.started + SECONDS + DRAIN_SECONDS
                         remaining = lambda: max(0, deadline - time.monotonic())
-                        if not eventually(lambda: self.positions(source, src) == ends, remaining()):
+
+                        last_progress = None
+
+                        def at_tip():
+                            nonlocal last_progress
+                            exposure.poll()
+                            try:
+                                last_progress = self.positions(source, src, timeout=min(5, remaining()))
+                            except (self.kafka.KafkaException, Inconclusive):
+                                return False
+                            return last_progress == ends
+
+                        if not eventually(at_tip, remaining()):
+                            if last_progress is None:
+                                raise Inconclusive('independent source commits were unavailable during drain')
                             raise CheckFailure('drain deadline expired before the source commits reached acknowledged ends')
-                        stop(process, remaining())
+                        stop(process, remaining(), exposure.poll)
                         before = self.read(1, dst)
+                        exposure.finish_sightings(before)
                         assignments = read_assignments(log)
-                        result['drained'] = self.reconcile(before, expected, self.positions(source, src),
-                                                           assignments, exposure, result, 'drained')
+                        self.reconcile(before, expected, self.positions(source, src), assignments, exposure,
+                                       result, 'drained')
+                        verify_progress(before, expected, result['progress_samples'])
+                        if result['reboot']['status'] == 'observed':
+                            result['reboot']['status'] = 'passed'
                     finally:
                         result['initial_exit'] = process.poll()
                 with self.copier('resume', src, dst, group, True) as (resumed, resumed_log):
-                    if not eventually(lambda: len({row['partition'] for row in read_assignments(resumed_log)}) == PARTITIONS, 30):
+                    if not eventually(lambda: resume_assignments(read_assignments(resumed_log), ends), 30):
                         raise Inconclusive('the same-group rerun did not assign all partitions')
                     time.sleep(5)
                     stop(resumed, 35)
+                    resume_assignments(read_assignments(resumed_log), ends)
                     after = self.read(1, dst)
-                    result['rerun'] = self.reconcile(after, expected, self.positions(source, src),
-                                                      assignments, exposure, result, 'rerun')
+                    self.reconcile(after, expected, self.positions(source, src), assignments, exposure, result, 'rerun')
                     # Independent reads can interleave partitions differently.
                     if sorted((m.partition(), m.offset(), identity(m)) for m in before) != sorted(
                             (m.partition(), m.offset(), identity(m)) for m in after):
@@ -369,8 +403,8 @@ class Lab:
     def reconcile(self, messages, expected, positions, assignments, exposure, result, phase):
         observation = dict(committed=positions, observed_by_partition=dict(Counter(m.partition() for m in messages)))
         result[phase] = observation
-        observation.update(reconcile_stream(messages, expected, positions, assignments, exposure.observed_at))
-        return observation
+        observation.update(reconcile_stream(messages, expected, positions, assignments, exposure.observed_at,
+                                            result['progress_samples']))
 
     def case(self, name, check):
         result = dict(status='running', started_at=stamp())
@@ -411,25 +445,22 @@ class Lab:
         return self.report['status'] == 'passed'
 
 
-def stop(process, timeout):
+def stop(process, timeout, observe=None):
     if process.poll() is not None:
         raise CheckFailure('copier exited before the harness requested shutdown')
     process.send_signal(signal.SIGINT)
+    if observe is not None:
+        deadline = time.monotonic() + timeout
+        while process.poll() is None and time.monotonic() < deadline:
+            observe()
+        timeout = max(0, deadline - time.monotonic())
     if process.wait(timeout=timeout) != 0:
         raise CheckFailure('copier did not exit cleanly')
 
 
 def read_assignments(path):
-    assignments = []
-    for line in path.read_text().splitlines():
-        if 'partition assigned' in line:
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if event.get('msg') == 'partition assigned':
-                assignments.append({key: event[key] for key in ('partition', 'position', 'time')})
-    return assignments
+    return [{key: event[key] for key in ('partition', 'position', 'time')}
+            for event in log_events(path.read_text().splitlines()) if event.get('msg') == 'partition assigned']
 
 
 class Exposure:
@@ -465,6 +496,25 @@ class Exposure:
         self.observed_at[(message.partition(), message.offset())] = instant
         self.last[message.partition()] = dict(id=identity(message), observed_at=instant)
         self.first.setdefault(message.partition(), self.last[message.partition()])
+
+    def finish_sightings(self, messages):
+        ends = {(message.partition(), message.offset()) for message in messages}
+        deadline = time.monotonic() + 15
+        while not ends.issubset(self.observed_at) and time.monotonic() < deadline:
+            self.poll()
+
+    def sample(self, reason):
+        sample = dict(reason=reason)
+        try:
+            sample.update(committed=self.lab.positions(self.source, self.src), committed_at=stamp())
+            sample['ends'] = [
+                self.sink.get_watermark_offsets(self.lab.topic_partition(self.dst, p), timeout=2,
+                                                cached=False)[1] for p in range(PARTITIONS)]
+            sample['ends_observed_at'] = stamp()
+        except (self.lab.kafka.KafkaException, Inconclusive, TypeError):
+            sample['unavailable_at'] = stamp()
+        self.result['progress_samples'].append(sample)
+        return sample if 'ends' in sample else None
 
     def renew(self, result):
         path = self.lab.private / 'continuous-credentials' / 'credential-events.jsonl'
@@ -524,11 +574,12 @@ class Exposure:
             if (observed['isr'] != observed['replicas'] or observed['leader'] not in observed['isr'] or
                     (datetime.now(timezone.utc) - datetime.fromisoformat(activity['observed_at'])).total_seconds() > 5):
                 return
-            before_committed = self.lab.positions(self.source, self.src)
-            if before_committed[p] is None:
+            sample = self.sample('before-reboot')
+            if (sample is None or sample['committed'][p] is None or
+                    (datetime.now(timezone.utc) - datetime.fromisoformat(activity['observed_at'])).total_seconds() > 5):
                 return
             result.update(partition=p, before=observed, before_delivery=activity,
-                          before_committed=before_committed, request_at=stamp())
+                          before_committed=sample['committed'], request_at=stamp())
             self.operation = self.lab.msk.reboot_broker(ClusterArn=self.lab.args.standard,
                                                         BrokerIds=[str(observed['leader'])])['ClusterOperationArn']
             result.update(operation='REBOOT_NODE', operation_id=self.operation.rsplit('/', 1)[-1],
@@ -554,18 +605,22 @@ class Exposure:
             latest = self.last[p]
             row = self.workload.acknowledged.get(latest['id'])
             if row and row['partition'] == p and row['submitted_at'] > result['healthy']['at']:
-                positions = self.lab.positions(self.source, self.src)
+                sample = self.sample('after-reboot')
+                if sample is None:
+                    return
+                positions = sample['committed']
                 during = [ack['id'] for ack in self.workload.acknowledged.copy().values()
                           if ack['partition'] == p and result['request_at'] < ack['submitted_at'] < result['healthy']['at']]
                 if (during and positions[p] is not None and
                         positions[p] > max(result['before_committed'][p], row['offset'])):
-                    result.update(status='passed', during_acknowledged=len(during),
+                    result.update(status='observed', during_acknowledged=len(during),
                                   after_delivery=dict(latest, source_offset=row['offset'], submitted_at=row['submitted_at']),
-                                  after_committed=positions, committed_observed_at=stamp())
+                                  after_committed=positions, committed_observed_at=sample['committed_at'])
                     self.lab.save()
 
     def observe(self):
         next_probe = time.monotonic()
+        next_sample = next_probe + 15
         next_receipt = next_probe + 60
         while self.workload.thread.is_alive():
             if self.process.poll() is not None:
@@ -574,13 +629,16 @@ class Exposure:
             if time.monotonic() < next_probe:
                 continue
             next_probe = time.monotonic() + 1
+            if next_probe > next_sample:
+                self.sample('periodic')
+                next_sample = next_probe + 15
             if next_probe > next_receipt:
                 self.result['input_checkpoint'] = dict(acknowledged=len(self.workload.acknowledged), at=stamp())
                 self.lab.save()
                 next_receipt = next_probe + 60
             if self.result['renewal']['status'] != 'passed':
                 self.renew(self.result['renewal'])
-            elif self.result['reboot']['status'] != 'passed':
+            elif self.result['reboot']['status'] == 'inconclusive':
                 self.reboot(self.result['reboot'])
 
 
