@@ -33,14 +33,36 @@ class PublicRunnerTests(unittest.TestCase):
 
     @patch.object(controller, 'aws')
     def test_explicit_runner_route_overrides_the_main_table(self, aws):
-        subnet = {'SubnetId': CONFIG['runner_subnet']}
+        subnet = {'SubnetId': CONFIG['runner_subnet'], 'BlockPublicAccessStates': {'InternetGatewayBlockMode': 'off'}}
         main = {'Associations': [{'Main': True}], 'Routes': [INTERNET_ROUTE]}
-        override = {'Associations': [subnet], 'Routes': []}
+        override = {'Associations': [{'SubnetId': subnet['SubnetId']}], 'Routes': []}
         aws.return_value = {'RouteTables': [main, override]}
         with self.assertRaisesRegex(ValueError, 'active IPv4 default route'):
             controller.require_public_runner_route(CONFIG, subnet)
         aws.return_value = {'RouteTables': [main]}
         controller.require_public_runner_route(CONFIG, subnet)
+
+    @patch.object(controller, 'aws')
+    def test_active_gateway_route_cannot_validate_a_pending_or_failed_association(self, aws):
+        subnet = {'SubnetId': CONFIG['runner_subnet']}
+        association = dict(subnet, AssociationState={})
+        table = {'Associations': [association], 'Routes': [INTERNET_ROUTE]}
+        aws.return_value = {'RouteTables': [table]}
+        for state in ('associating', 'failed'):
+            with self.subTest(state=state):
+                association['AssociationState']['State'] = state
+                with self.assertRaisesRegex(ValueError, 'route table association is not ready'):
+                    controller.require_public_runner_route(CONFIG, subnet)
+
+    @patch.object(controller, 'aws')
+    def test_missing_subnet_mode_requires_regional_block_public_access_evidence(self, aws):
+        subnet = {'SubnetId': CONFIG['runner_subnet']}
+        tables = {'RouteTables': [{'Associations': [{'Main': True}], 'Routes': [INTERNET_ROUTE]}]}
+        aws.side_effect = [tables, {}, tables, {'VpcBlockPublicAccessOptions': {'InternetGatewayBlockMode': 'off'}}]
+        with self.assertRaisesRegex(ValueError, 'could not verify VPC Block Public Access'):
+            controller.require_public_runner_route(CONFIG, subnet)
+        controller.require_public_runner_route(CONFIG, subnet)
+        self.assertEqual(aws.call_args.args, ('ec2', 'describe-vpc-block-public-access-options'))
 
     @patch.object(controller, 'aws')
     def test_gateway_route_alone_does_not_override_vpc_block_public_access(self, aws):
@@ -49,8 +71,9 @@ class PublicRunnerTests(unittest.TestCase):
         route_tables = {'RouteTables': [{'Associations': [{'Main': True}], 'Routes': [INTERNET_ROUTE]}]}
         exception = {'ResourceArn': 'arn:aws:ec2:us-east-1:123456789012:subnet/subnet-11111111',
                      'InternetGatewayExclusionMode': 'allow-egress', 'State': 'create-complete'}
-        aws.side_effect = [route_tables, {'VpcBlockPublicAccessExclusions': []},
-                           route_tables, {'VpcBlockPublicAccessExclusions': [exception]}]
+        allowed = dict(exception, InternetGatewayExclusionMode='allow-bidirectional')
+        aws.side_effect = [route_tables, {'VpcBlockPublicAccessExclusions': [exception]},
+                           route_tables, {'VpcBlockPublicAccessExclusions': [allowed]}]
         with self.assertRaisesRegex(ValueError, 'Block Public Access disallows'):
             controller.require_public_runner_route(CONFIG, subnet)
         controller.require_public_runner_route(CONFIG, subnet)

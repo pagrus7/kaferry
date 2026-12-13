@@ -155,16 +155,25 @@ def account_check(config):
 def require_public_runner_route(config, subnet):
     tables = aws('ec2', 'describe-route-tables', '--filters', f"Name=vpc-id,Values={config['vpc']}")['RouteTables']
     subnet_id = subnet['SubnetId']
-    associated = [table for table in tables
-                  if any(row.get('SubnetId') == subnet_id for row in table.get('Associations', []))]
-    effective = associated or [table for table in tables if any(row.get('Main') for row in table.get('Associations', []))]
-    if len(effective) != 1 or not any(route.get('DestinationCidrBlock') == '0.0.0.0/0' and
-                                     route.get('State') == 'active' and route.get('GatewayId', '').startswith('igw-')
-                                     for route in effective[0].get('Routes', [])):
+    associations = [(table, row) for table in tables for row in table.get('Associations', [])]
+    explicit = [(table, row) for table, row in associations if row.get('SubnetId') == subnet_id]
+    effective = explicit or [(table, row) for table, row in associations if row.get('Main')]
+    if len(effective) != 1:
+        raise ValueError('could not resolve the runner subnet route table')
+    table, association = effective[0]
+    if association.get('AssociationState', {}).get('State', 'associated') != 'associated':
+        raise ValueError('runner subnet route table association is not ready')
+    if not any(route.get('DestinationCidrBlock') == '0.0.0.0/0' and route.get('State') == 'active' and
+               route.get('GatewayId', '').startswith('igw-') for route in table.get('Routes', [])):
         raise ValueError('public IPv4 runner subnet requires an active IPv4 default route to an internet gateway')
-    mode = subnet.get('BlockPublicAccessStates', {}).get('InternetGatewayBlockMode', 'off')
+    mode = subnet.get('BlockPublicAccessStates', {}).get('InternetGatewayBlockMode')
+    if mode is None:
+        options = aws('ec2', 'describe-vpc-block-public-access-options').get('VpcBlockPublicAccessOptions', {})
+        mode = options.get('InternetGatewayBlockMode')
     if mode == 'off':
         return
+    if mode not in ('block-ingress', 'block-bidirectional'):
+        raise ValueError('could not verify VPC Block Public Access mode for the runner')
     ec2_arn = f"arn:aws:ec2:{REGION}:{config['account']}:"
     subnet_arn = ec2_arn + 'subnet/' + subnet_id
     vpc_arn = ec2_arn + 'vpc/' + config['vpc']
@@ -172,8 +181,7 @@ def require_public_runner_route(config, subnet):
                      f'Name=resource-arn,Values={subnet_arn},{vpc_arn}')['VpcBlockPublicAccessExclusions']
     active = {row['ResourceArn']: row['InternetGatewayExclusionMode'] for row in exclusions
               if row['State'] in ('create-complete', 'update-complete')}
-    modes = {'allow-bidirectional', 'allow-egress'} if mode == 'block-bidirectional' else {'allow-bidirectional'}
-    if active.get(subnet_arn, active.get(vpc_arn)) not in modes:
+    if active.get(subnet_arn, active.get(vpc_arn)) != 'allow-bidirectional':
         raise ValueError('VPC Block Public Access disallows the runner internet gateway path')
 
 
