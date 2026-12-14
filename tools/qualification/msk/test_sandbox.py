@@ -1,10 +1,13 @@
 """Check MSK stack setup and teardown without provisioning resources."""
 
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
 from . import __main__ as controller
 from .sandbox import template
@@ -31,24 +34,51 @@ class BootstrapTests(unittest.TestCase):
         handle = ready['Properties']['Handle']['Ref']
         self.assertEqual(resources[handle]['Type'], 'AWS::CloudFormation::WaitConditionHandle')
 
-    @patch.object(controller, 'urlopen')
-    @patch.object(controller, 'aws')
-    def test_signal_uses_handle_url_and_empty_content_type(self, aws, urlopen):
-        # Given the handle's physical resource ID
+    @patch.object(controller.os, 'umask')
+    def test_only_success_signals_the_stack_before_cluster_polling(self, _umask):
+        # Given a plan, a runner command and the handle's physical resource ID
         url = 'https://example.com/signal?signature=example'
-        aws.return_value = {'StackResourceDetail': {'PhysicalResourceId': url}}
+        handle = {'StackResourceDetail': {'PhysicalResourceId': url}}
+        for status in ('Failed', 'Success'):
+            with self.subTest(status=status), TemporaryDirectory() as directory:
+                aws = Mock(side_effect=[{'StackId': 'stack-id'}, handle])
+                urlopen = Mock(return_value=nullcontext())
 
-        # When bootstrap success is signalled
-        controller.signal_bootstrap('stack-id')
+                def await_clusters(stack_id):
+                    self.assertEqual(stack_id, 'stack-id')
+                    urlopen.assert_called_once()
+                    request, = urlopen.call_args.args
+                    self.assertEqual(request.full_url, url)
+                    self.assertEqual(request.get_method(), 'PUT')
+                    self.assertEqual(request.get_header('Content-type'), '')
+                    self.assertEqual(json.loads(request.data)['Status'], 'SUCCESS')
+                    raise RuntimeError('cluster polling reached')
 
-        # Then the controller sends the success payload to that URL
-        aws.assert_called_once_with('cloudformation', 'describe-stack-resource', '--stack-name', 'stack-id',
-                                    '--logical-resource-id', 'BootstrapHandle')
-        request, = urlopen.call_args.args
-        self.assertEqual(request.full_url, url)
-        self.assertEqual(request.get_method(), 'PUT')
-        self.assertEqual(request.get_header('Content-type'), '')
-        self.assertEqual(json.loads(request.data)['Status'], 'SUCCESS')
+                stack_ready = Mock(side_effect=await_clusters)
+                with patch.multiple(
+                    controller, aws=aws, urlopen=urlopen, stack_ready=stack_ready,
+                    execute_command=Mock(side_effect=['', 'harness-sha', 'harness-sha']),
+                    verify_release=Mock(return_value={}), preflight=Mock(return_value='{}'),
+                    live_prices=Mock(return_value=(controller.MSK_RATES, 'date')),
+                    transfer=Mock(return_value=False), schedule_expiry=Mock(), destroy=Mock(return_value={}),
+                    online_runner=Mock(return_value='i-runner'), bootstrap_script=Mock(),
+                    start_runner=Mock(return_value='command'), runner_result=Mock(return_value={'Status': status}),
+                ):
+                    # When the controller observes the bootstrap result
+                    error = 'cluster polling reached' if status == 'Success' else 'runner bootstrap failed'
+                    with self.assertRaisesRegex(RuntimeError, error):
+                        controller.run_attempt(CONFIG | {'cloudformation_role': 'role'}, RUN, 'v0.15.0',
+                                               Path(directory) / 'evidence')
+
+                # Then SSM failure never gets a handle or starts cluster polling
+                if status == 'Failed':
+                    self.assertEqual(aws.call_count, 1)
+                    urlopen.assert_not_called()
+                    stack_ready.assert_not_called()
+                else:
+                    aws.assert_any_call('cloudformation', 'describe-stack-resource', '--stack-name', 'stack-id',
+                                        '--logical-resource-id', 'BootstrapHandle')
+                    stack_ready.assert_called_once()
 
 
 class DestroyTests(unittest.TestCase):
@@ -85,17 +115,20 @@ class DestroyTests(unittest.TestCase):
     def test_delete_does_not_start_after_settlement_times_out(self, aws, stack_info, now, sleep):
         # Given a stack whose update cleanup outlasts the teardown deadline
         started = datetime(2026, 1, 1, tzinfo=timezone.utc)
-        now.side_effect = [started, started + timedelta(minutes=40)]
-        stack_info.return_value = dict(StackId='stack-id', StackStatus='UPDATE_COMPLETE_CLEANUP_IN_PROGRESS',
-                                       Tags=[{'Key': controller.RUN_TAG, 'Value': RUN}])
+        stack = dict(StackId='stack-id', StackStatus='UPDATE_COMPLETE_CLEANUP_IN_PROGRESS',
+                     Tags=[{'Key': controller.RUN_TAG, 'Value': RUN}])
+        for status in (stack['StackStatus'], 'UPDATE_COMPLETE'):
+            with self.subTest(status=status):
+                now.side_effect = [started, started + timedelta(minutes=40)]
+                stack_info.side_effect = [stack, dict(stack, StackStatus=status)]
 
-        # When teardown reaches the deadline
-        with self.assertRaises(TimeoutError):
-            controller.destroy(RUN)
+                # When teardown reaches the deadline
+                with self.assertRaises(TimeoutError):
+                    controller.destroy(RUN)
 
-        # Then the controller never requests deletion
-        aws.assert_not_called()
-        sleep.assert_not_called()
+                # Then the controller never requests deletion
+                aws.assert_not_called()
+                sleep.assert_not_called()
 
 
 class PublicRunnerTests(unittest.TestCase):

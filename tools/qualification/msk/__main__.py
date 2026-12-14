@@ -350,6 +350,8 @@ def destroy(run):
 
         status = wait_for(settled, deadline)
         if status not in ('absent', 'DELETE_IN_PROGRESS', 'DELETE_COMPLETE'):
+            if now() >= deadline:
+                raise TimeoutError('stack operations exceeded the teardown deadline')
             aws('cloudformation', 'delete-stack', '--stack-name', stack_id, missing=MISSING_STACK)
 
     def deleted():
