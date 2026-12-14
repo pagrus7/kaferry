@@ -78,7 +78,7 @@ python3 -m tools.qualification.msk verify-cleanup --run-id "$run" --config "$con
   > "build-results/msk/$run-cleanup.json"
 ```
 
-`destroy` waits for active stack operations to settle, then requests deletion if needed. Cleanup checks the stack, both named clusters, run-tagged instances and root volumes. For `DELETE_FAILED`, inspect stack events, resolve the dependency and rerun `destroy`. Receipts report cluster and runner lifetimes when create and delete events are available.
+`destroy` shares a 40-minute wait between stack operations and cleanup. It requests deletion only after any other stack operation settles. Cleanup checks the stack, both clusters, run-tagged instances and root volumes. For `DELETE_FAILED`, inspect stack events, resolve the dependency and rerun `destroy`. Receipts report cluster and runner lifetimes when events are available.
 
 When the account's bill includes the run, total its tagged charges and save the cleanup report with the comparison. Replace the example amount with the billed USD total.
 
