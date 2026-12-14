@@ -7,7 +7,7 @@ from tools.qualification.broker_probe import ArchiveMessage
 from tools.qualification.msk import __main__ as controller
 from tools.qualification.msk.oracle import (
     SMOKE_COUNTS, CheckFailure, Inconclusive, affected, check_smoke, destination_write_denied,
-    reconcile_stream, renewal_proof, resume_assignments, verify_progress,
+    reconcile_stream, renewal_proof, resume_assignments, verify_live_progress, verify_progress,
 )
 from tools.qualification.msk.workload import row
 
@@ -79,8 +79,9 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(accepted['duplicates'], 1)
         with self.assertRaisesRegex(CheckFailure, 'unsaved replay window'):
             reconcile_stream(messages, expected, [1]*4, assignments, sightings, 0, samples)
-        with self.assertRaisesRegex(CheckFailure, 'unsaved replay window'):
-            reconcile_stream(messages, expected, [1]*4, assignments[:1], sightings, 2, samples)
+        for committed in ([1]*4, None):
+            with self.assertRaisesRegex(CheckFailure, 'unsaved replay window'):
+                reconcile_stream(messages, expected, committed, assignments[:1], sightings, 2, samples)
         with self.assertRaises(Inconclusive):
             reconcile_stream(messages, expected, [1]*4, assignments, {}, 2, samples)
         samples[0]['committed'][0] = 1
@@ -94,8 +95,10 @@ class EvidenceTests(unittest.TestCase):
         verify_progress(messages, records, [sample])
         self.assertEqual(sample['confirmed'], [1, 0, 0, 0])
         sample['committed'][0] = 2
-        with self.assertRaisesRegex(CheckFailure, 'exceeded its independently confirmed'):
-            verify_progress(messages, records, [sample])
+        for other_end in (0, None):
+            sample['ends'][-1] = other_end
+            with self.assertRaisesRegex(CheckFailure, 'exceeded its independently confirmed'):
+                verify_progress(messages, records, [sample])
 
     def test_progress_cannot_skip_an_undelivered_source_offset(self):
         records = [dict(row(4 * offset), offset=offset) for offset in range(3)]
@@ -103,6 +106,20 @@ class EvidenceTests(unittest.TestCase):
         sample = dict(committed=[3, None, None, None], ends=[2, 0, 0, 0])
         with self.assertRaisesRegex(CheckFailure, 'exceeded its independently confirmed'):
             verify_progress(messages, records, [sample])
+
+    def test_final_reconciliation_does_not_hide_a_delivery_stall(self):
+        expected = [dict(row(n), offset=n // 4) for n in range(8)]
+        messages = [Message(record, record['offset']) for record in expected]
+        self.assertEqual(reconcile_stream(messages, expected, [2]*4, [], {}, 2)['verified'], 8)
+        samples = [
+            dict(committed_at=time_at(0), committed=[0]*4, ends=[0]*4),
+            dict(committed_at=time_at(1), committed=[1]*4, ends=[1]*4),
+            dict(committed_at=time_at(2), committed=[2]*4, ends=[2]*4),
+        ]
+        verify_progress(messages, expected, samples)
+        self.assertEqual(verify_live_progress(samples, 60, [(time_at(0), time_at(3))]), 60)
+        with self.assertRaisesRegex(Inconclusive, 'lacked confirmed progress for 120.0s'):
+            verify_live_progress(samples[::2], 60, [(time_at(0), time_at(3))])
 
     def test_source_authorization_does_not_count_as_denied_produce(self):
         logs = '{"msg":"copy summary","submitted":1,"confirmed":0}\n'

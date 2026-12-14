@@ -111,6 +111,9 @@ def verify_progress(messages, expected, samples):
             continue
         confirmed = []
         for partition, (entries, end) in enumerate(zip(cuts, sample['ends'])):
+            if end is None:
+                confirmed.append(None)
+                continue
             index = bisect_left(entries, end, key=lambda item: item[0])
             confirmed.append(entries[index-1][1] if index else 0)
             if end and (not entries or entries[-1][0] < end-1):
@@ -119,6 +122,29 @@ def verify_progress(messages, expected, samples):
                 sample.update(unsafe_partition=partition, confirmed=confirmed)
                 raise CheckFailure('sampled committed position exceeded its independently confirmed destination prefix')
         sample['confirmed'] = confirmed
+
+
+def verify_live_progress(samples, maximum_gap, healthy_intervals):
+    # A verified advancing commit also proves output at that sample's captured end.
+    progress_at = [[] for _ in range(PARTITIONS)]
+    previous = [0] * PARTITIONS
+    for sample in samples:
+        for partition, confirmed in enumerate(sample.get('confirmed', ())):
+            if confirmed is None:
+                continue
+            position = sample['committed'][partition] or 0
+            if position > previous[partition]:
+                progress_at[partition].append(sample['committed_at'])
+                previous[partition] = position
+    observed = 0.0
+    for start, end in healthy_intervals:
+        for partition, times in enumerate(progress_at):
+            points = [datetime.fromisoformat(at) for at in (start, *(at for at in times if start < at < end), end)]
+            gap = max((right - left).total_seconds() for left, right in zip(points, points[1:]))
+            if gap > maximum_gap:
+                raise Inconclusive(f'partition {partition} lacked confirmed progress for {gap:.1f}s outside the reboot')
+            observed = max(gap, observed)
+    return round(observed, 3)
 
 
 def replay_assignment(candidates, offset, end, first_seen, repeated_seen, partition, samples, partition_cap):
@@ -197,7 +223,10 @@ def reconcile_stream(messages, expected, committed, assignments, observed_at, pa
     for record in expected:
         p = record['partition']
         ends[p] = max(ends[p], record['offset'] + 1)
-    if committed != ends or positions != ends:
-        raise CheckFailure('committed source positions do not match confirmed output and acknowledged ends')
-    return dict(counts, duplicates=sum(duplicates.values()), replayed_by_partition=dict(duplicates),
-                committed=committed, acknowledged_ends=ends, replay_windows=replay_windows)
+    if positions != ends or (committed is not None and committed != ends):
+        raise CheckFailure('confirmed output or final commits do not match the expected source prefix')
+    result = dict(counts, duplicates=sum(duplicates.values()), replayed_by_partition=dict(duplicates),
+                  verified_source_ends=ends, replay_windows=replay_windows)
+    if committed is not None:
+        result.update(committed=committed, acknowledged_ends=ends)
+    return result

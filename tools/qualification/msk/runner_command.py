@@ -58,8 +58,7 @@ def qualification_script(outputs, config, receipt):
                 binary_sha256=receipt['binary_sha256'], bucket=config['evidence_bucket'],
                 account=config['account'], serverless=outputs['Serverless'], standard=outputs['Standard'],
                 copier_role=outputs['Copier'])
-    command = ['-m', 'tools.qualification.msk.workload', '--binary', '../kaferry', '--output', '../evidence',
-               '--worker-settings', '../worker-settings.json']
+    command = ['-m', 'tools.qualification.msk.workload', '--binary', '../kaferry', '--output', '../evidence']
     for name, value in args.items():
         command.extend(('--' + name.replace('_', '-'), value))
     return shell(receipt['run_id'], 'qualification') + f'''exec > "$work/private-qualification.log" 2>&1

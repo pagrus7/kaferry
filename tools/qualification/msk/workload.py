@@ -24,7 +24,7 @@ from tools.qualification.broker_probe import (
 from .credentials import kafka_sockets, process_identity, reset_connections
 from .oracle import (
     PARTITIONS, CheckFailure, Inconclusive, affected, check_smoke, destination_write_denied,
-    identity, log_events, reconcile_stream, renewal_proof, resume_assignments, verify_progress, verify_records,
+    identity, log_events, reconcile_stream, renewal_proof, resume_assignments, verify_live_progress, verify_progress,
 )
 from .sandbox import BROKER, REGION, VERSION
 
@@ -38,6 +38,7 @@ EXPIRY_MARGIN_SECONDS = 60
 POST_EXPIRY_SECONDS = 60
 CONTROL_RATE = 1
 DRAIN_SECONDS = 120
+MAX_PROGRESS_GAP_SECONDS = 60
 
 
 def stamp():
@@ -65,7 +66,9 @@ class Window:
     def __init__(self):
         self.started = time.monotonic()
         self.ends = self.started + SECONDS
-        self.started_at = stamp()
+        started_at = datetime.now(timezone.utc)
+        self.started_at = started_at.isoformat()
+        self.ends_at = (started_at + timedelta(seconds=SECONDS)).isoformat()
         self.burst = (self.ends, self.ends)
 
     def start_burst(self):
@@ -206,7 +209,7 @@ class Lab:
                                       distinct_broker_subnets=len(subnets), standard_broker_type=BROKER,
                                       standard_kafka_version=VERSION, auth='AWS_MSK_IAM over TLS')
         self.save()
-        self.report['worker_settings'] = json.loads(self.args.worker_settings.read_text())
+        self.report['worker_settings'] = json.loads(self.args.binary.with_name('worker-settings.json').read_text())
         self.profile = self.private / 'aws-config'
         self.profile.write_text(
             f'[default]\nregion={REGION}\n[profile copier]\nregion={REGION}\n'
@@ -233,11 +236,12 @@ class Lab:
         output = config.with_suffix('')
         config.write_text(json.dumps(dict(aws_region=REGION, source=self.connections[order[0]],
                                           destination=self.connections[order[1]], fixture_aws_profile='default')))
+        # The qualifier's own watchdog stops both the probe and its CLI children.
+        probe = 'from tools.qualification.qualify import main; raise SystemExit(main(cloud_timeout=360))'
         with config.with_suffix('.log').open('w') as log:
-            status = subprocess.run([sys.executable, '-m', 'tools.qualification.qualify', 'run', 'cloud',
+            status = subprocess.run([sys.executable, '-c', probe, 'run', 'cloud',
                                      '--binary', self.args.binary, '--config', config, '--output', output],
-                                    stdout=log, stderr=subprocess.STDOUT, env=self.environment('copier'),
-                                    timeout=360).returncode
+                                    stdout=log, stderr=subprocess.STDOUT, env=self.environment('copier')).returncode
         result['cli_exit'] = status
         if not (output / 'reconciliation.json').exists():
             raise Inconclusive('the cloud probe did not save a reconciliation result')
@@ -424,6 +428,14 @@ class Lab:
         if renewal.get('reboot_completed_in_time') and all(
                 stream['renewal']['status'] == 'passed' for stream in (a, b, control)):
             renewal['status'] = 'passed'
+        if result['reboot']['status'] == 'passed':
+            for stream in streams[:2]:
+                if stream.result['status'] == 'passed':
+                    direction = result['reboot']['directions'][stream.name]
+                    stream.result['max_healthy_progress_gap_seconds'] = verify_live_progress(
+                        stream.result['progress_samples'], MAX_PROGRESS_GAP_SECONDS,
+                        [(window.started_at, result['reboot']['request_at']),
+                         (direction['healthy']['at'], window.ends_at)])
         statuses = [part['status'] for part in (a, b, control, result['reboot'])]
         if 'failed' in statuses:
             raise CheckFailure('a sustained copy, negative control or reboot check failed')
@@ -451,6 +463,7 @@ class Lab:
     def case(self, name, check):
         result = self.report['cases'][name] = {}
         self.check(result, lambda: check(result), name)
+        return result['status']
 
     def check(self, result, check, name):
         result.update(status='running', started_at=stamp())
@@ -561,19 +574,27 @@ class Exposure:
         sample = dict(reason=reason)
         try:
             sample.update(committed=self.lab.positions(self.source, self.src, timeout=budget(5)), committed_at=stamp())
-            ends = []
-            for p in range(PARTITIONS):
-                watermark = self.sink.get_watermark_offsets(self.lab.topic_partition(self.dst, p),
-                                                            timeout=budget(2), cached=False)
-                if watermark is None:
-                    raise Inconclusive('destination watermark query returned no offsets')
-                ends.append(watermark[1])
-            sample.update(ends=ends, ends_observed_at=stamp())
-            self.last_sample = sample
         except (self.lab.kafka.KafkaException, Inconclusive):
             sample['unavailable_at'] = stamp()
+        else:
+            ends = [None] * PARTITIONS
+            for p in range(PARTITIONS):
+                try:
+                    watermark = self.sink.get_watermark_offsets(self.lab.topic_partition(self.dst, p),
+                                                                timeout=budget(2), cached=False)
+                except (self.lab.kafka.KafkaException, Inconclusive):
+                    continue
+                if watermark is not None:
+                    ends[p] = watermark[1]
+            sample.update(ends=ends, ends_observed_at=stamp())
+            if self.complete(sample):
+                self.last_sample = sample
         self.result['progress_samples'].append(sample)
         return sample
+
+    @staticmethod
+    def complete(sample):
+        return 'ends' in sample and None not in sample['ends']
 
     def credentials(self):
         path = self.lab.private / (self.name + '-credentials') / 'credential-events.jsonl'
@@ -609,7 +630,8 @@ class Exposure:
                 result['pre_expiry_sockets'] = dict(at=census_at.isoformat(), inodes=sorted(item[-2] for item in sockets))
         if len(self.first) != PARTITIONS or any(row['observed_at'] >= expiry for row in self.first.values()):
             return
-        if self.reset_at is None and now >= self.expiry + timedelta(seconds=POST_EXPIRY_SECONDS):
+        reset_delay = 0 if self.frozen else POST_EXPIRY_SECONDS
+        if self.reset_at is None and now >= self.expiry + timedelta(seconds=reset_delay):
             if not self.frozen:
                 surviving = self.pre_expiry & self.established()
                 result['post_expiry_sockets'] = dict(at=stamp(), surviving_inodes=sorted(item[-2] for item in surviving),
@@ -694,24 +716,30 @@ class Exposure:
         messages = self.lab.read(1-self.side, self.dst)
         expected = self.workload.acknowledged
         self.workload.verify()
-        post_reset = []
+        delivered = {}
         for message in messages:
             record = expected.get(identity(message))
             if record is None:
                 raise CheckFailure('negative control delivered an unknown record')
-            verify_records([message], [record])
-            if self.reset_at and record['submitted_at'] > self.reset_at:
-                post_reset.append(record['id'])
-        result['post_reset_delivered'] = len(post_reset)
+            delivered[record['id']] = record
+        post_reset = sum(self.reset_at is not None and record['submitted_at'] > self.reset_at
+                         for record in delivered.values())
+        result['post_reset_delivered'] = post_reset
         events = self.credentials()
         stale = [event for event in events if self.reset_at and
                  event['generation'] == 1 and event['returned_at'] >= self.reset_started_at]
         result['post_reset_credentials'] = stale[0] if stale else None
         result['post_reset_credential_requests'] = len(stale)
+        if exited is None and len(stale) > 1:
+            result['process_outcome'] = 'retrying'
         verify_progress(messages, expected.values(), self.result['progress_samples'])
         if post_reset:
             raise Inconclusive('negative control delivered input submitted after the reset')
-        if ('ends' not in final or not result.get('sockets_before') or result.get('surviving') or
+        self.finish_sightings(messages)
+        result['delivered_prefix'] = reconcile_stream(
+            messages, delivered.values(), None, read_assignments(self.log), self.observed_at,
+            self.lab.report['worker_settings']['partition_record_cap'], self.result['progress_samples'])
+        if (not self.complete(final) or not result.get('sockets_before') or result.get('surviving') or
                 not result.get('auth_error') or not stale or any(event['generation'] != 1 for event in events) or
                 {row['partition'] for row in expected.values()
                     if row['submitted_at'] > self.reset_at} != set(range(PARTITIONS))):
@@ -739,7 +767,7 @@ class Exposure:
                     last_progress = sample['committed']
                     if any((position or 0) > end for position, end in zip(last_progress, ends)):
                         raise CheckFailure('drain observed source progress beyond acknowledged input')
-                return 'ends' in sample and last_progress == ends
+                return self.complete(sample) and last_progress == ends
 
             if not eventually(at_tip, max(0, deadline - time.monotonic())):
                 if last_progress is None or last_progress == ends:
@@ -785,6 +813,8 @@ class Reboot:
         while time.monotonic() < deadline:
             if (time.monotonic() >= self.window.started + WARMUP_SECONDS and
                     all(task.done() for task in self.background)):
+                if any(task.result() != 'passed' for task in self.background):
+                    raise Inconclusive('a warm-up check did not pass before the reboot')
                 before = [self.lab.standard_partitions(topic) for topic in self.topics]
                 target = self.select(before)
                 if target:
@@ -893,7 +923,6 @@ def main():
         parser.add_argument('--' + name, required=True)
     parser.add_argument('--binary', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--worker-settings', type=Path, required=True)
     args = parser.parse_args()
     args.output = args.output.resolve()
     args.binary = args.binary.resolve()
