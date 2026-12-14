@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shlex
 import signal
 import subprocess
 import sys
@@ -17,6 +16,7 @@ import tempfile
 import time
 from urllib.request import urlopen
 
+from .runner_command import bootstrap_script, qualification_script
 from .sandbox import BROKER, REGION, RUNNER, RUN_TAG, VERSION, template
 
 REPOSITORY = 'pagrus7/kaferry'
@@ -55,14 +55,16 @@ def aws(service, operation, *args, data=None, missing=None):
 
 
 def plan(run_id, tag, rates=MSK_RATES, publication='2026-12-07', started=None, *, public_ipv4_price=None):
-    # Scheduler has one-minute precision. Leave that minute inside the two-hour budget.
-    deadline = (started or now()) + timedelta(minutes=119)
+    minutes = 90
+    deadline = (started or now()) + timedelta(minutes=minutes)
+    hours = Decimal(minutes) / 60
     price = {key: Decimal(rate) for key, rate in rates.items()}
-    base = 2 * (price['serverless_cluster'] + 3 * price['standard_broker'])
-    partitions = 2 * 24 * price['serverless_partition']
-    disks = Decimal(2 * 30) * price['standard_storage_gb_month'] / 730
+    base = hours * (price['serverless_cluster'] + 3 * price['standard_broker'])
+    partition_hours = int(hours * 24)
+    partitions = partition_hours * price['serverless_partition']
+    disks = hours * 30 * price['standard_storage_gb_month'] / 730
     allowance = Decimal('0.40')
-    ipv4 = 2 * Decimal(public_ipv4_price['usd_per_hour']) if public_ipv4_price else Decimal(0)
+    ipv4 = hours * Decimal(public_ipv4_price['usd_per_hour']) if public_ipv4_price else Decimal(0)
     return dict(run_id=run_id, release=tag, region=REGION, kafka_version=VERSION,
                 resources=dict(serverless_clusters=1, standard_clusters=1, standard_brokers=3,
                                broker_type=BROKER, broker_disk_gib_each=10, broker_azs=3,
@@ -71,7 +73,7 @@ def plan(run_id, tag, rates=MSK_RATES, publication='2026-12-07', started=None, *
                                launch_templates=1, stacks=1, expiry_schedules=1,
                                new_nat_gateways=0, new_buckets=0, runner_public_ipv4_addresses=int(bool(public_ipv4_price))),
                 estimate=dict(usd=round(float(base + partitions + disks + allowance + ipv4), 2),
-                              base_usd=float(base), partition_hours=48, region_price_list=PRICE_LIST,
+                              base_usd=float(base), partition_hours=partition_hours, region_price_list=PRICE_LIST,
                               msk_rates=rates, published=publication,
                               runner_public_ipv4_usd=float(ipv4), runner_public_ipv4_price=public_ipv4_price,
                               runner_storage_traffic_allowance_usd=float(allowance)),
@@ -249,22 +251,25 @@ def stack_ready(stack_id):
     return None
 
 
-def runner_ready(instance):
+def online_runner(stack_id):
+    stack_ready(stack_id)
+    resources = aws('cloudformation', 'list-stack-resources', '--stack-name', stack_id)['StackResourceSummaries']
+    instance = next((row.get('PhysicalResourceId') for row in resources if row['LogicalResourceId'] == 'Runner'), None)
+    if not instance:
+        return None
     response = aws('ssm', 'describe-instance-information', '--filters', f'Key=InstanceIds,Values={instance}')
     if any(row['PingStatus'] == 'Online' for row in response['InstanceInformationList']):
-        return True
+        return instance
     return None
 
 
-def start_runner(outputs, config, report, deadline):
-    from .runner_command import script
-
+def start_runner(instance, run, script, deadline):
     remaining = int((deadline - now()).total_seconds())
-    if remaining < 2700:
-        raise TimeoutError('less than 45 minutes available for setup and qualification before expiry')
-    command = aws('ssm', 'send-command', data=dict(InstanceIds=[outputs['Runner']],
-        DocumentName='AWS-RunShellScript', TimeoutSeconds=120, Comment=report['run_id'],
-        Parameters={'commands': script(outputs, config, report).splitlines(),
+    if remaining < 1800:
+        raise TimeoutError('less than 30 minutes available for qualification before expiry')
+    command = aws('ssm', 'send-command', data=dict(InstanceIds=[instance],
+        DocumentName='AWS-RunShellScript', TimeoutSeconds=120, Comment=run,
+        Parameters={'commands': script.splitlines(),
                     'executionTimeout': [str(remaining - 150)]}))
     return command['Command']['CommandId']
 
@@ -383,11 +388,18 @@ def run_attempt(config, run, tag, output, *, runner_public_ipv4=False):
         stack = aws('cloudformation', 'create-stack', '--stack-name', run, '--template-body', body,
                     '--capabilities', 'CAPABILITY_NAMED_IAM', '--role-arn', config['cloudformation_role'],
                     '--on-failure', 'ROLLBACK', '--tags', f'Key={RUN_TAG},Value={run}')['StackId']
-        outputs = wait_for(lambda: stack_ready(stack), deadline - timedelta(minutes=45))
-        wait_for(lambda: runner_ready(outputs['Runner']), deadline - timedelta(minutes=45))
+        latest_start = deadline - timedelta(minutes=30)
+        report['stage'] = 'bootstrap'
+        instance = wait_for(lambda: online_runner(stack), latest_start)
+        command = start_runner(instance, run, bootstrap_script(report), deadline)
+        report['bootstrap'] = wait_for(lambda: runner_result(instance, command), latest_start)
+        if report['bootstrap']['Status'] != 'Success':
+            raise RuntimeError(f"runner bootstrap failed with status {report['bootstrap']['Status']}")
+        report['stage'] = 'await-clusters'
+        outputs = wait_for(lambda: stack_ready(stack), latest_start)
         report['stage'] = 'runner'
-        command = start_runner(outputs, config, report, deadline)
-        report['ssm'] = wait_for(lambda: runner_result(outputs['Runner'], command), deadline)
+        command = start_runner(instance, run, qualification_script(outputs, config, report), deadline)
+        report['ssm'] = wait_for(lambda: runner_result(instance, command), deadline)
         report['stage'] = 'collect'
     finally:
         try:

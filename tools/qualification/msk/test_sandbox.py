@@ -28,8 +28,8 @@ class PublicRunnerTests(unittest.TestCase):
                 broker = resources['Standard']['Properties']['BrokerNodeGroupInfo']
                 self.assertEqual(broker['ConnectivityInfo']['PublicAccess']['Type'], 'DISABLED')
                 self.assertEqual(plan['resources']['runner_public_ipv4_addresses'], int(bool(price)))
-                self.assertEqual(plan['estimate']['runner_public_ipv4_usd'], 0.01 if price else 0)
-                self.assertEqual(Decimal(str(plan['estimate']['usd'])), Decimal('2.26' if price else '2.25'))
+                self.assertEqual(plan['estimate']['runner_public_ipv4_usd'], 0.0075 if price else 0)
+                self.assertEqual(Decimal(str(plan['estimate']['usd'])), Decimal('1.80' if price else '1.79'))
 
     @patch.object(controller, 'aws')
     def test_explicit_runner_route_overrides_the_main_table(self, aws):

@@ -3,7 +3,7 @@
 REGION = 'us-east-1'
 VERSION = '3.9.x'
 BROKER = 'kafka.t3.small'
-RUNNER = 't3.small'
+RUNNER = 't3.medium'
 RUN_TAG = 'KaferryQualification'
 
 IAM = {'Sasl': {'Iam': {'Enabled': True}}}
@@ -104,6 +104,9 @@ def template(config, run, image, root_device, *, runner_public_ipv4=False):
                                                             'Version': getatt('Launch', 'LatestVersionNumber')}, Tags=tags),
     }
     resources['Copier']['DependsOn'] = 'Fixture'
+    resources['Runner']['DependsOn'] = 'Copier'
+    resources['Serverless']['DependsOn'] = 'Runner'
+    resources['Standard']['DependsOn'] = 'Runner'
     return {'Resources': resources,
             'Outputs': {name: {'Value': value} for name, value in (
                 ('Serverless', ref('Serverless')), ('Standard', ref('Standard')),

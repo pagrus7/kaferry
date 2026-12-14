@@ -1,29 +1,28 @@
-"""Bootstrap the private EC2 runner over Systems Manager."""
+"""Prepare the EC2 runner and run qualification over Systems Manager."""
 
 import shlex
 
 REPO = 'https://github.com/pagrus7/kaferry'
 
 
-def script(outputs, config, receipt):
-    tag = receipt['release']
-    archive = receipt['archive_name']
-    args = dict(run_id=receipt['run_id'], release=tag, harness_commit=receipt['harness_commit'],
-                binary_sha256=receipt['binary_sha256'], bucket=config['evidence_bucket'],
-                account=config['account'], serverless=outputs['Serverless'], standard=outputs['Standard'],
-                copier_role=outputs['Copier'])
-    command = ['-m', 'tools.qualification.msk.workload', '--binary', '../kaferry', '--output', '../evidence']
-    for name, value in args.items():
-        command.extend(('--' + name.replace('_', '-'), value))
+def shell(run_id, phase):
+    work = shlex.quote(f'/var/tmp/{run_id}')
     return f'''#!/bin/bash
 set -euo pipefail
 umask 077
-work=$(mktemp -d /var/tmp/kaferry-msk.XXXXXXXX)
-cd "$work"
+work={work}
+phase={phase}
 exec 3>&1
-trap 'echo "Runner stopped during ${{phase:-setup}}" >&3' ERR
+trap 'echo "Runner stopped during $phase" >&3' ERR
+'''
+
+
+def bootstrap_script(receipt):
+    tag = receipt['release']
+    archive = receipt['archive_name']
+    return shell(receipt['run_id'], 'dependencies') + f'''mkdir "$work"
+cd "$work"
 exec > "$work/private-bootstrap.log" 2>&1
-phase=dependencies
 dnf install -y git python3.11 python3.11-pip iproute
 phase=harness
 git init harness
@@ -44,7 +43,20 @@ export PATH="$work/go/bin:$PATH" GOTOOLCHAIN=local
 cd harness
 phase=python-setup
 python3.11 -m tools.qualification.qualify setup --cloud
-phase=qualification
+'''
+
+
+def qualification_script(outputs, config, receipt):
+    args = dict(run_id=receipt['run_id'], release=receipt['release'], harness_commit=receipt['harness_commit'],
+                binary_sha256=receipt['binary_sha256'], bucket=config['evidence_bucket'],
+                account=config['account'], serverless=outputs['Serverless'], standard=outputs['Standard'],
+                copier_role=outputs['Copier'])
+    command = ['-m', 'tools.qualification.msk.workload', '--binary', '../kaferry', '--output', '../evidence']
+    for name, value in args.items():
+        command.extend(('--' + name.replace('_', '-'), value))
+    return shell(receipt['run_id'], 'qualification') + f'''exec > "$work/private-qualification.log" 2>&1
+export PATH="$work/go/bin:$PATH" GOTOOLCHAIN=local
+cd "$work/harness"
 .cache/qualification/venv-3.11/bin/python {shlex.join(command)}
 echo 'MSK qualification finished' >&3
 '''
