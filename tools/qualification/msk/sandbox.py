@@ -102,11 +102,14 @@ def template(config, run, image, root_device, *, runner_public_ipv4=False):
         }),
         'Runner': resource('EC2::Instance', LaunchTemplate={'LaunchTemplateId': ref('Launch'),
                                                             'Version': getatt('Launch', 'LatestVersionNumber')}, Tags=tags),
+        'BootstrapHandle': {'Type': 'AWS::CloudFormation::WaitConditionHandle'},
+        'BootstrapReady': resource('CloudFormation::WaitCondition', Handle=ref('BootstrapHandle'), Timeout='900'),
     }
     resources['Copier']['DependsOn'] = 'Fixture'
     resources['Runner']['DependsOn'] = 'Copier'
-    resources['Serverless']['DependsOn'] = 'Runner'
-    resources['Standard']['DependsOn'] = 'Runner'
+    resources['BootstrapReady']['DependsOn'] = 'Runner'
+    resources['Serverless']['DependsOn'] = 'BootstrapReady'
+    resources['Standard']['DependsOn'] = 'BootstrapReady'
     return {'Resources': resources,
             'Outputs': {name: {'Value': value} for name, value in (
                 ('Serverless', ref('Serverless')), ('Standard', ref('Standard')),

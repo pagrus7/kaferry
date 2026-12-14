@@ -10,7 +10,7 @@ For a sandbox with an existing internet gateway and no private outbound path, ad
 
 Use an existing private S3 bucket with SSE-S3 in the same account and region for sanitized evidence. Give the operator `s3:ListBucket` on the bucket and `s3:GetObject` and `s3:PutObject` on run prefixes. The fixture role can put one receipt under its own run prefix. Enable the `KaferryQualification` cost allocation tag before provisioning if you intend to compare billing by run ID.
 
-The CloudFormation service role creates and deletes the planned resources, including the named IAM roles and instance profile. It needs [`ec2:RunInstances` on the launch template](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/permissions-for-launch-templates.html), permission to pass the fixture role to EC2, and permission to create the MSK service-linked role if absent. The operator passes the CloudFormation and Scheduler roles, manages stacks and schedules, runs preflight and cleanup checks, and sends and reads Systems Manager commands.
+The CloudFormation service role needs [`ec2:RunInstances` on the launch template](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/permissions-for-launch-templates.html), permission to pass the fixture role to EC2, and permission to create the MSK service-linked role if absent. The operator passes the CloudFormation and Scheduler roles, manages stacks and schedules, runs preflight and cleanup checks, sends and reads Systems Manager commands, and needs `cloudformation:DescribeStackResource` and HTTPS access to the S3 signal URL.
 
 Use an existing Scheduler execution role trusted by `scheduler.amazonaws.com`. Set `aws:SourceAccount` to the 12-digit account ID and `aws:SourceArn` to `arn:aws:scheduler:us-east-1:ACCOUNT_ID:schedule-group/default`. Its permission is `cloudformation:DeleteStack` on `arn:aws:cloudformation:us-east-1:ACCOUNT_ID:stack/kaferry-msk-*/*`. The schedule calls CloudFormation directly using this role. CloudFormation uses the service role associated with the stack. See [Scheduler execution roles](https://docs.aws.amazon.com/scheduler/latest/UserGuide/setting-up.html#setting-up-execution-role) and [universal targets](https://docs.aws.amazon.com/scheduler/latest/UserGuide/managing-targets-universal.html).
 
@@ -48,7 +48,7 @@ python3 -m tools.qualification.msk execute --run-id "$run" --release "$release" 
   --config "$config" --output "build-results/msk/$run"
 ```
 
-The controller reserves the run ID in S3 and confirms the expiry schedule before creating the stack. CloudFormation creates the runner first. When Systems Manager reports it online, setup checks out the exact harness commit, verifies the release digests again, and reads Kafka worker defaults from the attested release source. After setup and stack creation, the controller starts the checks if at least 30 minutes remain. The runner command reserves 150 seconds before expiry for teardown. The controller starts deletion on completion, failure or interruption. Scheduler independently requests deletion at 90 minutes from the plan, with one-minute precision and retries. CloudFormation can take longer to finish deletion.
+The controller reserves the run ID in S3 and confirms the expiry schedule before creating the stack. The runner checks out the harness, verifies release digests and reads worker defaults from the attested release source. CloudFormation creates both clusters only after the controller signals setup success within 15 minutes of runner creation. Without that signal, it rolls back. The controller starts checks with at least 30 minutes left and reserves 150 seconds for teardown. It starts teardown on completion, failure or interruption. Scheduler independently requests deletion at 90 minutes from the plan, with one-minute precision and retries. Deletion can take longer.
 
 ## Read the evidence
 
@@ -78,7 +78,7 @@ python3 -m tools.qualification.msk verify-cleanup --run-id "$run" --config "$con
   > "build-results/msk/$run-cleanup.json"
 ```
 
-Cleanup checks the stack, both named clusters, run-tagged instances and root volumes. If CloudFormation reports `DELETE_FAILED`, inspect the stack events, resolve the listed dependency and rerun `destroy`. The sandbox VPC and evidence bucket are shared prerequisites. Cleanup receipts report the time between CloudFormation create and delete events for each cluster and the runner when those events are available.
+`destroy` waits for active stack operations to settle, then requests deletion if needed. Cleanup checks the stack, both named clusters, run-tagged instances and root volumes. For `DELETE_FAILED`, inspect stack events, resolve the dependency and rerun `destroy`. Receipts report cluster and runner lifetimes when create and delete events are available.
 
 When the account's bill includes the run, total its tagged charges and save the cleanup report with the comparison. Replace the example amount with the billed USD total.
 

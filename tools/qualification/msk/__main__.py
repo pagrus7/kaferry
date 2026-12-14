@@ -14,7 +14,7 @@ import sys
 import tarfile
 import tempfile
 import time
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from .runner_command import bootstrap_script, qualification_script
 from .sandbox import BROKER, REGION, RUNNER, RUN_TAG, VERSION, template
@@ -286,6 +286,19 @@ def runner_result(instance, command):
     return summary
 
 
+def signal_bootstrap(stack_id):
+    handle = aws('cloudformation', 'describe-stack-resource', '--stack-name', stack_id,
+                 '--logical-resource-id', 'BootstrapHandle')['StackResourceDetail']
+    payload = dict(Status='SUCCESS', UniqueId='bootstrap', Reason='Runner bootstrap succeeded', Data='')
+    request = Request(handle['PhysicalResourceId'], data=json.dumps(payload).encode(),
+                      headers={'Content-Type': ''}, method='PUT')
+    try:
+        with urlopen(request, timeout=30):
+            pass
+    except OSError:
+        raise RuntimeError('could not signal runner bootstrap to CloudFormation') from None
+
+
 def cleanup_state(run):
     current = stack_info(run)
     if current:
@@ -321,11 +334,23 @@ def resource_lifetimes(run):
 
 
 def destroy(run):
+    deadline = now() + timedelta(minutes=40)
     stack = stack_info(run)
     if stack and {'Key': RUN_TAG, 'Value': run} not in stack.get('Tags', []):
         raise ValueError('stack lacks the qualification run tag')
-    if stack and stack['StackStatus'] != 'DELETE_IN_PROGRESS':
-        aws('cloudformation', 'delete-stack', '--stack-name', stack['StackId'], missing=MISSING_STACK)
+    if stack:
+        stack_id = stack['StackId']
+
+        def settled():
+            current = stack_info(stack_id)
+            status = current['StackStatus'] if current else 'absent'
+            if status.endswith('_IN_PROGRESS') and status != 'DELETE_IN_PROGRESS':
+                return None
+            return status
+
+        status = wait_for(settled, deadline)
+        if status not in ('absent', 'DELETE_IN_PROGRESS', 'DELETE_COMPLETE'):
+            aws('cloudformation', 'delete-stack', '--stack-name', stack_id, missing=MISSING_STACK)
 
     def deleted():
         state = cleanup_state(run)
@@ -333,7 +358,7 @@ def destroy(run):
             raise RuntimeError('CloudFormation stack is DELETE_FAILED; inspect its events and retry destroy')
         return state if state['cleared'] else None
 
-    report = wait_for(deleted, now() + timedelta(minutes=40))
+    report = wait_for(deleted, deadline)
     if stack:
         aws('scheduler', 'delete-schedule', '--name', run, missing=r'\(ResourceNotFoundException\)')
     return dict(report, status='verified', checked_at=now().isoformat(), resource_lifetimes=resource_lifetimes(run))
@@ -395,6 +420,7 @@ def run_attempt(config, run, tag, output, *, runner_public_ipv4=False):
         report['bootstrap'] = wait_for(lambda: runner_result(instance, command), latest_start)
         if report['bootstrap']['Status'] != 'Success':
             raise RuntimeError(f"runner bootstrap failed with status {report['bootstrap']['Status']}")
+        signal_bootstrap(stack)
         report['stage'] = 'await-clusters'
         outputs = wait_for(lambda: stack_ready(stack), latest_start)
         report['stage'] = 'runner'

@@ -12,6 +12,7 @@ set -euo pipefail
 umask 077
 work={work}
 phase={phase}
+export GOCACHE="$work/gocache" GOPATH="$work/gopath"
 exec 3>&1
 trap 'echo "Runner stopped during $phase" >&3' ERR
 '''
