@@ -1,5 +1,8 @@
 """Protect the evidence checks against false passes."""
 
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -9,7 +12,7 @@ from tools.qualification.msk.oracle import (
     SMOKE_COUNTS, CheckFailure, Inconclusive, affected, check_smoke, destination_write_denied,
     reconcile_stream, renewal_proof, resume_assignments, verify_live_progress, verify_progress,
 )
-from tools.qualification.msk.workload import row
+from tools.qualification.msk.workload import Exposure, row
 
 
 def time_at(minute):
@@ -95,10 +98,25 @@ class EvidenceTests(unittest.TestCase):
         verify_progress(messages, records, [sample])
         self.assertEqual(sample['confirmed'], [1, 0, 0, 0])
         sample['committed'][0] = 2
-        for other_end in (0, None):
-            sample['ends'][-1] = other_end
-            with self.assertRaisesRegex(CheckFailure, 'exceeded its independently confirmed'):
-                verify_progress(messages, records, [sample])
+        with self.assertRaisesRegex(CheckFailure, 'exceeded its independently confirmed'):
+            verify_progress(messages, records, [sample])
+
+    def test_unavailable_partition_does_not_discard_observed_overcommit(self):
+        def watermark(partition, **_options):
+            if partition == 3:
+                raise TimeoutError
+            return 0, int(partition == 0)
+
+        lab = SimpleNamespace(positions=lambda *_args, **_options: [2, None, None, None],
+                              topic_partition=lambda _topic, partition: partition,
+                              kafka=SimpleNamespace(KafkaException=TimeoutError))
+        stream = Exposure(lab, {'progress_samples': []}, None, None,
+                          SimpleNamespace(get_watermark_offsets=watermark), 'src', 'dst', 'a', 'group', 0)
+        sample = stream.sample('periodic')
+        self.assertEqual(sample['ends'], [1, 0, 0, None])
+        record = dict(row(0), offset=0)
+        with self.assertRaisesRegex(CheckFailure, 'exceeded its independently confirmed'):
+            verify_progress([Message(record, 0)], [record], stream.result['progress_samples'])
 
     def test_progress_cannot_skip_an_undelivered_source_offset(self):
         records = [dict(row(4 * offset), offset=offset) for offset in range(3)]
@@ -120,6 +138,24 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(verify_live_progress(samples, 60, [(time_at(0), time_at(3))]), 60)
         with self.assertRaisesRegex(Inconclusive, 'lacked confirmed progress for 120.0s'):
             verify_live_progress(samples[::2], 60, [(time_at(0), time_at(3))])
+
+    def test_control_fails_corrupt_output_even_after_reset(self):
+        record = dict(row(0), offset=0, submitted_at=time_at(2))
+        message = Message(dict(record, value=b'changed'), 0)
+        lab = SimpleNamespace(read=lambda *_args: [message], report={'worker_settings': {'partition_record_cap': 2}})
+        workload = SimpleNamespace(acknowledged={0: record}, verify=lambda: None)
+        stream = Exposure(lab, {'renewal': {}, 'progress_samples': []}, workload,
+                          None, None, 'src', 'dst', 'c', 'group', 0)
+        stream.process = SimpleNamespace(poll=lambda: 1)
+        stream.reset_at = stream.reset_started_at = time_at(1)
+        stream.reset_log_offset = 0
+        stream.observed_at[(0, 0)] = time_at(2)
+        with TemporaryDirectory() as directory:
+            stream.log = Path(directory) / 'cli.log'
+            stream.log.write_text('')
+            with patch.object(stream, 'sample'), patch.object(stream, 'credentials', return_value=[]):
+                with self.assertRaisesRegex(CheckFailure, 'changed bytes'):
+                    stream.check_control()
 
     def test_source_authorization_does_not_count_as_denied_produce(self):
         logs = '{"msg":"copy summary","submitted":1,"confirmed":0}\n'

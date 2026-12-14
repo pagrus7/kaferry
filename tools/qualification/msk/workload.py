@@ -237,7 +237,7 @@ class Lab:
         config.write_text(json.dumps(dict(aws_region=REGION, source=self.connections[order[0]],
                                           destination=self.connections[order[1]], fixture_aws_profile='default')))
         # The qualifier's own watchdog stops both the probe and its CLI children.
-        probe = 'from tools.qualification.qualify import main; raise SystemExit(main(cloud_timeout=360))'
+        probe = 'from tools.qualification.qualify import cli; raise SystemExit(cli(cloud_timeout=360))'
         with config.with_suffix('.log').open('w') as log:
             status = subprocess.run([sys.executable, '-c', probe, 'run', 'cloud',
                                      '--binary', self.args.binary, '--config', config, '--output', output],
@@ -428,18 +428,21 @@ class Lab:
         if renewal.get('reboot_completed_in_time') and all(
                 stream['renewal']['status'] == 'passed' for stream in (a, b, control)):
             renewal['status'] = 'passed'
+        outcomes = [a, b, control, result['reboot']]
+        if any(case['status'] == 'failed' for case in outcomes):
+            raise CheckFailure('a sustained copy, negative control or reboot check failed')
         if result['reboot']['status'] == 'passed':
             for stream in streams[:2]:
                 if stream.result['status'] == 'passed':
                     direction = result['reboot']['directions'][stream.name]
-                    stream.result['max_healthy_progress_gap_seconds'] = verify_live_progress(
-                        stream.result['progress_samples'], MAX_PROGRESS_GAP_SECONDS,
-                        [(window.started_at, result['reboot']['request_at']),
-                         (direction['healthy']['at'], window.ends_at)])
-        statuses = [part['status'] for part in (a, b, control, result['reboot'])]
-        if 'failed' in statuses:
-            raise CheckFailure('a sustained copy, negative control or reboot check failed')
-        if 'inconclusive' in statuses or renewal['status'] != 'passed':
+                    try:
+                        stream.result['max_healthy_progress_gap_seconds'] = verify_live_progress(
+                            stream.result['progress_samples'], MAX_PROGRESS_GAP_SECONDS,
+                            [(window.started_at, result['reboot']['request_at']),
+                             (direction['healthy']['at'], window.ends_at)])
+                    except Inconclusive as error:
+                        stream.result.update(status='inconclusive', reason=str(error))
+        if any(case['status'] == 'inconclusive' for case in outcomes) or renewal['status'] != 'passed':
             raise Inconclusive('the sustained run lacked input, recovery or renewal evidence')
 
     def prepare_stream(self, stack, result, name, side):
@@ -733,12 +736,12 @@ class Exposure:
         if exited is None and len(stale) > 1:
             result['process_outcome'] = 'retrying'
         verify_progress(messages, expected.values(), self.result['progress_samples'])
-        if post_reset:
-            raise Inconclusive('negative control delivered input submitted after the reset')
         self.finish_sightings(messages)
         result['delivered_prefix'] = reconcile_stream(
             messages, delivered.values(), None, read_assignments(self.log), self.observed_at,
             self.lab.report['worker_settings']['partition_record_cap'], self.result['progress_samples'])
+        if post_reset:
+            raise Inconclusive('negative control delivered input submitted after the reset')
         if (not self.complete(final) or not result.get('sockets_before') or result.get('surviving') or
                 not result.get('auth_error') or not stale or any(event['generation'] != 1 for event in events) or
                 {row['partition'] for row in expected.values()

@@ -586,12 +586,16 @@ def main(argv=None, *, cloud_timeout=1800):
     return 0
 
 
-if __name__ == '__main__':
+def cli(*, cloud_timeout=1800):
     def stop(signum, frame):
         raise KeyboardInterrupt()
     signal.signal(signal.SIGTERM, stop)
     try:
-        sys.exit(main())
+        return main(cloud_timeout=cloud_timeout)
     except (OSError, ValueError, RuntimeError, KeyboardInterrupt) as error:
         print(str(error) or 'qualification interrupted', file=sys.stderr)
-        sys.exit(1)
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(cli())
