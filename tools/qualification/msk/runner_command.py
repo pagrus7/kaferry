@@ -24,7 +24,7 @@ def bootstrap_script(receipt):
     return shell(receipt['run_id'], 'dependencies') + f'''mkdir "$work"
 cd "$work"
 exec > "$work/private-bootstrap.log" 2>&1
-dnf install -y git python3.11 python3.11-pip iproute
+dnf install -y git gzip iproute python3.11 python3.11-pip tar
 phase=harness
 git init harness
 git -C harness fetch --depth=1 {REPO}.git {receipt['harness_commit']}
