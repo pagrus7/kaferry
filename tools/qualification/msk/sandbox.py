@@ -56,7 +56,7 @@ def template(config, run, image, root_device, *, runner_public_ipv4=False):
         allow('kafka:RebootBroker kafka:ListClusterOperations', cluster_arns[1]),
         allow('sts:AssumeRole', copier_arn),
         allow('s3:PutObject', f"arn:aws:s3:::{config['evidence_bucket']}/{run}/runner.json"),
-        dict(allow('kafka-cluster:WriteData', kafka + f'topic/{clusters[1]}/*/kaferry-qualification-*-stream-output'),
+        dict(allow('kafka-cluster:WriteData', [kafka + f'topic/{name}/*/kaferry-qualification-*-stream-output' for name in clusters]),
              Effect='Deny'),
     ]
     copier = [

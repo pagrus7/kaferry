@@ -40,6 +40,13 @@ go_version=$(awk '$1 == "go" {{print $2; exit}}' harness/go.mod)
 curl -fsSL "https://go.dev/dl/go${{go_version}}.linux-amd64.tar.gz" -o go.tgz
 tar -xzf go.tgz
 export PATH="$work/go/bin:$PATH" GOTOOLCHAIN=local
+git init release-source
+git -C release-source fetch --depth=1 {REPO}.git {receipt['release_commit']}
+git -C release-source checkout --detach FETCH_HEAD
+test "$(git -C release-source rev-parse HEAD)" = {receipt['release_commit']}
+mkdir release-source/src/worker-settings
+cp harness/src/tests/qualification/worker-settings/main.go release-source/src/worker-settings/
+(cd release-source && go run ./src/worker-settings) > worker-settings.json
 cd harness
 phase=python-setup
 python3.11 -m tools.qualification.qualify setup --cloud
@@ -51,7 +58,8 @@ def qualification_script(outputs, config, receipt):
                 binary_sha256=receipt['binary_sha256'], bucket=config['evidence_bucket'],
                 account=config['account'], serverless=outputs['Serverless'], standard=outputs['Standard'],
                 copier_role=outputs['Copier'])
-    command = ['-m', 'tools.qualification.msk.workload', '--binary', '../kaferry', '--output', '../evidence']
+    command = ['-m', 'tools.qualification.msk.workload', '--binary', '../kaferry', '--output', '../evidence',
+               '--worker-settings', '../worker-settings.json']
     for name, value in args.items():
         command.extend(('--' + name.replace('_', '-'), value))
     return shell(receipt['run_id'], 'qualification') + f'''exec > "$work/private-qualification.log" 2>&1

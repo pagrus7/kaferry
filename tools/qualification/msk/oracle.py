@@ -8,7 +8,6 @@ import json
 from tools.qualification.broker_probe import reconcile
 
 PARTITIONS = 4
-PARTITION_CAP = 32
 ROUTES = ('topic-preserve', 'topic-key', 'capture', 'clone', 'replay')
 SMOKE_COUNTS = {f'{route}/{phase}': count for route in ROUTES
                 for phase, count in (('partial', 7), ('resume', 96), ('completed', 96))}
@@ -95,10 +94,18 @@ def verify_progress(messages, expected, samples):
     # after a capture cannot extend that sample's confirmed source prefix.
     source = {record['id']: record['offset'] for record in expected}
     cuts = [[] for _ in range(PARTITIONS)]
+    delivered = [set() for _ in range(PARTITIONS)]
     for message in messages:
         partition = cuts[message.partition()]
         prefix = partition[-1][1] if partition else 0
-        partition.append((message.offset(), max(prefix, source[identity(message)] + 1)))
+        offset = source[identity(message)]
+        seen = delivered[message.partition()]
+        if offset >= prefix:
+            seen.add(offset)
+        while prefix in seen:
+            seen.remove(prefix)
+            prefix += 1
+        partition.append((message.offset(), prefix))
     for sample in samples:
         if 'ends' not in sample:
             continue
@@ -114,9 +121,9 @@ def verify_progress(messages, expected, samples):
         sample['confirmed'] = confirmed
 
 
-def replay_assignment(candidates, offset, end, first_seen, repeated_seen, partition, samples):
+def replay_assignment(candidates, offset, end, first_seen, repeated_seen, partition, samples, partition_cap):
     starts = [event for event in candidates if event[0] == offset]
-    if not starts or end - offset > PARTITION_CAP:
+    if not starts or end - offset > partition_cap:
         raise CheckFailure('duplicate outside an observed unsaved replay window')
     if not first_seen or not repeated_seen:
         raise Inconclusive('destination observer missed a replay sighting')
@@ -136,7 +143,7 @@ def replay_assignment(candidates, offset, end, first_seen, repeated_seen, partit
     return assignment
 
 
-def reconcile_stream(messages, expected, committed, assignments, observed_at, samples=()):
+def reconcile_stream(messages, expected, committed, assignments, observed_at, partition_cap, samples=()):
     wanted = {record['id']: record for record in expected}
     positions = [0] * PARTITIONS
     duplicates = Counter()
@@ -170,7 +177,7 @@ def reconcile_stream(messages, expected, committed, assignments, observed_at, sa
             verify_records([message], [record])
             if partition not in replay:
                 assignment = replay_assignment(repeats[partition], offset, positions[partition],
-                                               first_observed[number], observed, partition, samples)
+                                               first_observed[number], observed, partition, samples, partition_cap)
                 repeats[partition].remove(assignment)
                 replay[partition] = offset
                 replay_windows.append(dict(partition=partition, from_position=offset,

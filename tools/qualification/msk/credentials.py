@@ -1,5 +1,6 @@
 """AWS credential_process for the qualification copier, with a private session cache."""
 
+import argparse
 from datetime import datetime, timedelta, timezone
 import fcntl
 import json
@@ -20,7 +21,7 @@ def process_identity(pid):
     return {'pid': pid, 'start_ticks': int(fields[19])}
 
 
-def credential_process(directory, role, run):
+def credential_process(directory, role, run, no_refresh=False):
     # The AWS SDK reads this protocol response on a pipe. Refuse an interactive
     # terminal or a file so a manual invocation cannot disclose credentials.
     if not stat.S_ISFIFO(os.fstat(1).st_mode):
@@ -38,7 +39,8 @@ def credential_process(directory, role, run):
         cache.seek(0)
         session = json.loads(cache.read() or 'null')
         instant = datetime.now(timezone.utc)
-        if not session or datetime.fromisoformat(session['credentials']['Expiration']) <= instant + timedelta(seconds=15):
+        if not session or (not no_refresh and
+                           datetime.fromisoformat(session['credentials']['Expiration']) <= instant + timedelta(seconds=15)):
             client = boto3.client('sts', region_name='us-east-1', config=Config(
                 connect_timeout=3, read_timeout=4, retries={'total_max_attempts': 1}))
             generation = session['generation'] + 1 if session else 1
@@ -114,4 +116,10 @@ def reset_connections(process, identity):
 
 
 if __name__ == '__main__':
-    credential_process(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('directory', type=Path)
+    parser.add_argument('role')
+    parser.add_argument('run')
+    parser.add_argument('--no-refresh', action='store_true')
+    args = parser.parse_args()
+    credential_process(args.directory, args.role, args.run, args.no_refresh)

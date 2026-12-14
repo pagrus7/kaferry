@@ -60,13 +60,13 @@ class EvidenceTests(unittest.TestCase):
         expected = [dict(row(n), offset=n // 4) for n in range(8)]
         messages = [Message(record, record['offset']) for record in expected]
         ends = [2, 2, 2, 2]
-        self.assertEqual(reconcile_stream(messages, expected, ends, [], {})['verified'], 8)
+        self.assertEqual(reconcile_stream(messages, expected, ends, [], {}, 2)['verified'], 8)
         for observed, committed in ((messages[1:], ends), (list(reversed(messages)), ends),
                                     (messages[:-1], ends), (messages, [3, 2, 2, 2]),
                                     ([Message(dict(expected[0], value=b'changed'), 0), *messages[1:]], ends)):
             with self.subTest(committed=committed, observed=len(observed)):
                 with self.assertRaises(ValueError):
-                    reconcile_stream(observed, expected, committed, [], {})
+                    reconcile_stream(observed, expected, committed, [], {}, 2)
 
     def test_replay_needs_reassignment_between_observations(self):
         expected = [dict(row(n), offset=0) for n in range(4)]
@@ -75,15 +75,17 @@ class EvidenceTests(unittest.TestCase):
                        dict(partition=0, position=0, time=time_at(3))]
         sightings = {(0, 0): time_at(2), (0, 1): time_at(4)}
         samples = [dict(committed_at=time_at(2), committed=[0]*4)]
-        accepted = reconcile_stream(messages, expected, [1]*4, assignments, sightings, samples)
+        accepted = reconcile_stream(messages, expected, [1]*4, assignments, sightings, 2, samples)
         self.assertEqual(accepted['duplicates'], 1)
         with self.assertRaisesRegex(CheckFailure, 'unsaved replay window'):
-            reconcile_stream(messages, expected, [1]*4, assignments[:1], sightings, samples)
+            reconcile_stream(messages, expected, [1]*4, assignments, sightings, 0, samples)
+        with self.assertRaisesRegex(CheckFailure, 'unsaved replay window'):
+            reconcile_stream(messages, expected, [1]*4, assignments[:1], sightings, 2, samples)
         with self.assertRaises(Inconclusive):
-            reconcile_stream(messages, expected, [1]*4, assignments, {}, samples)
+            reconcile_stream(messages, expected, [1]*4, assignments, {}, 2, samples)
         samples[0]['committed'][0] = 1
         with self.assertRaisesRegex(CheckFailure, 'below independently sampled commits'):
-            reconcile_stream(messages, expected, [1]*4, assignments, sightings, samples)
+            reconcile_stream(messages, expected, [1]*4, assignments, sightings, 2, samples)
 
     def test_later_output_does_not_repair_a_sampled_overcommit(self):
         records = [dict(row(0), offset=0), dict(row(4), offset=1)]
@@ -92,6 +94,13 @@ class EvidenceTests(unittest.TestCase):
         verify_progress(messages, records, [sample])
         self.assertEqual(sample['confirmed'], [1, 0, 0, 0])
         sample['committed'][0] = 2
+        with self.assertRaisesRegex(CheckFailure, 'exceeded its independently confirmed'):
+            verify_progress(messages, records, [sample])
+
+    def test_progress_cannot_skip_an_undelivered_source_offset(self):
+        records = [dict(row(4 * offset), offset=offset) for offset in range(3)]
+        messages = [Message(records[0], 0), Message(records[2], 1)]
+        sample = dict(committed=[3, None, None, None], ends=[2, 0, 0, 0])
         with self.assertRaisesRegex(CheckFailure, 'exceeded its independently confirmed'):
             verify_progress(messages, records, [sample])
 
