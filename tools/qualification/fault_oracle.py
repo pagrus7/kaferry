@@ -331,7 +331,6 @@ class Oracle:
                 self.sample()
                 if any('destination_end' not in window for window in self.windows):
                     time.sleep(1)
-            # One fresh healthy observation beyond all recovery cuts is required.
             if not self.sample(reason='post-recovery'):
                 raise ValueError('final safety observation was unavailable')
             for window in self.windows:

@@ -232,8 +232,8 @@ func TestReplicatedZombieWorker(t *testing.T) {
 			return false
 		})
 	}
-	// Start input after the initial join has settled. Startup ownership changes
-	// must not create replay before this case's one declared fault window.
+	// Startup ownership changes must not create replay before this case's one
+	// declared fault window.
 	publisher := startReplicatedPublisher(ctx, producer, src)
 	t.Cleanup(func() { publisher.stop() })
 	state := &zombieOwnership{admin: source, audit: audit, topic: src, group: group, clients: clients}
@@ -246,8 +246,7 @@ func TestReplicatedZombieWorker(t *testing.T) {
 		timeouts,
 		"independent broker group describes two workers; every partition has saved nonempty progress")
 
-	// When worker1's coordinator upstream drops packets, keep the live pending
-	// owner exposed until the broker expires it and the peer actually saves.
+	// When worker1's coordinator upstream drops packets.
 	attemptedReplicatedFault(ctx)
 	audit.faultAttempted = true
 	injection, err := lab.Inject(ctx, role, fault)
