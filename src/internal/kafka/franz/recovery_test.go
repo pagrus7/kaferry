@@ -302,7 +302,6 @@ func TestCompactedOffsetsReachTheBoundedEnd(t *testing.T) {
 }
 
 func TestProductionCopyClosesBlockedStartupAndFetchRequests(t *testing.T) {
-	// Check leaks after every parallel subtest closes its own cluster and clients.
 	current := goleak.IgnoreCurrent()
 	t.Cleanup(func() { goleak.VerifyNone(t, current) })
 	for _, operation := range []struct {

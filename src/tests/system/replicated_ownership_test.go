@@ -105,8 +105,7 @@ func prepareReplicatedProducers(ctx context.Context, t *testing.T, metadata faul
 	t.Helper()
 	deadline, cancel := context.WithTimeout(ctx, replicatedReadinessTimeout)
 	defer cancel()
-	// Each broker must have a producer-ID block before publisher and CLI delivery
-	// deadlines apply. One client's cached producer ID does not prepare the other brokers.
+	// A broker's first producer-ID allocation can exceed the delivery deadline.
 	for _, cluster := range []string{"source", "destination"} {
 		for broker := int32(1); broker <= 3; broker++ {
 			t.Logf("producer setup: initialize producer ID on %s broker %d", cluster, broker)
@@ -257,9 +256,7 @@ func TestReplicatedZombieWorker(t *testing.T) {
 	}
 	require.NoError(t, err)
 	require.Len(t, injection.Event.Targets, 1)
-	// The observer samples while we check ownership with the route still cut.
-	// Waiting for its snapshot first could outlast worker1, which exits about 15s
-	// after the cut (this case's 10s save timeout plus 5s shutdown timeout).
+	// Waiting for the snapshot here could let worker1 exit before we observe the transfer.
 	oracle.send(t, map[string]any{"command": "fault-injected", "window": window, "kind": "timeout",
 		"target": injection.Event, "observation": "owned worker1 coordinator upstream drops packets without immediate TCP close", "notify_snapshot": true})
 	waitReplicated(ctx, t, "expired worker1 member and complete peer ownership", publisher, workers, state.transferReady)

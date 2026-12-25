@@ -143,9 +143,6 @@ func (o *faultOracle) command(t *testing.T, value map[string]any) map[string]any
 	return o.response(t)
 }
 
-// send writes a command without reading its reply, so the caller can check other
-// state while the oracle handles it. Read each reply with response before
-// sending another command.
 func (o *faultOracle) send(t *testing.T, value map[string]any) {
 	t.Helper()
 	data, err := json.Marshal(value)
