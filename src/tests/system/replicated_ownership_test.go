@@ -105,12 +105,14 @@ func prepareReplicatedProducers(ctx context.Context, t *testing.T, metadata faul
 	t.Helper()
 	deadline, cancel := context.WithTimeout(ctx, replicatedReadinessTimeout)
 	defer cancel()
-	// Each broker must have a producer-ID block before CLI delivery deadlines
-	// apply. One client's cached producer ID does not prepare the other brokers.
-	for broker := int32(1); broker <= 3; broker++ {
-		t.Logf("producer setup: initialize producer ID on destination broker %d", broker)
-		if err := initializeProducerID(deadline, metadata["destination"], broker); err != nil {
-			failReplicatedPrecondition(ctx, t, fmt.Sprintf("initialize destination broker %d producer ID", broker), err)
+	// Each broker must have a producer-ID block before publisher and CLI delivery
+	// deadlines apply. One client's cached producer ID does not prepare the other brokers.
+	for _, cluster := range []string{"source", "destination"} {
+		for broker := int32(1); broker <= 3; broker++ {
+			t.Logf("producer setup: initialize producer ID on %s broker %d", cluster, broker)
+			if err := initializeProducerID(deadline, metadata[cluster], broker); err != nil {
+				failReplicatedPrecondition(ctx, t, fmt.Sprintf("initialize %s broker %d producer ID", cluster, broker), err)
+			}
 		}
 	}
 }
@@ -255,15 +257,16 @@ func TestReplicatedZombieWorker(t *testing.T) {
 	}
 	require.NoError(t, err)
 	require.Len(t, injection.Event.Targets, 1)
-	// Once the observer has captured saved offsets and both topic ends, it can
-	// verify those records while we check ownership with the route still cut.
-	snapshot := oracle.command(t, map[string]any{"command": "fault-injected", "window": window, "kind": "timeout",
+	// The observer samples while we check ownership with the route still cut.
+	// Waiting for its snapshot first could outlast worker1, which exits about 15s
+	// after the cut (this case's 10s save timeout plus 5s shutdown timeout).
+	oracle.send(t, map[string]any{"command": "fault-injected", "window": window, "kind": "timeout",
 		"target": injection.Event, "observation": "owned worker1 coordinator upstream drops packets without immediate TCP close", "notify_snapshot": true})
-	require.Equal(t, true, snapshot["snapshot_captured"])
 	waitReplicated(ctx, t, "expired worker1 member and complete peer ownership", publisher, workers, state.transferReady)
 	aliveTransfer := []bool{!workers[0].finished(), !workers[1].finished()}
 	waitReplicated(ctx, t, "accepted peer progress while worker1 coordinator route remains cut", publisher, workers,
 		func(query context.Context) bool { return state.peerReady(query, t) })
+	require.Equal(t, true, oracle.response(t)["snapshot_captured"], "capture the oracle snapshot before heal")
 	aliveBeforeHeal := []bool{!workers[0].finished(), !workers[1].finished()}
 	require.Equal(t, []bool{true, true}, aliveTransfer, "both workers must live through independently observed expiry")
 	require.Equal(t, []bool{true, true}, aliveBeforeHeal, "both workers must live through accepted peer progress before heal")

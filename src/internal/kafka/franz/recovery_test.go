@@ -289,6 +289,7 @@ func TestAmbiguousDeliveryReplaysWithoutLosingProgress(t *testing.T) {
 
 //kaferry:guarantee completion.offset-end
 func TestCompactedOffsetsReachTheBoundedEnd(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []struct {
 		retained []int32
 		version  int16
@@ -301,6 +302,9 @@ func TestCompactedOffsetsReachTheBoundedEnd(t *testing.T) {
 }
 
 func TestProductionCopyClosesBlockedStartupAndFetchRequests(t *testing.T) {
+	// Check leaks after every parallel subtest closes its own cluster and clients.
+	current := goleak.IgnoreCurrent()
+	t.Cleanup(func() { goleak.VerifyNone(t, current) })
 	for _, operation := range []struct {
 		name string
 		key  kmsg.Key
@@ -308,7 +312,7 @@ func TestProductionCopyClosesBlockedStartupAndFetchRequests(t *testing.T) {
 		{"coordinator", kmsg.FindCoordinator}, {"join", kmsg.JoinGroup}, {"offset fetch", kmsg.OffsetFetch}, {"offset lookup", kmsg.ListOffsets}, {"initial commit", kmsg.OffsetCommit}, {"fetch", kmsg.Fetch},
 	} {
 		t.Run(operation.name, func(t *testing.T) {
-			defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+			t.Parallel()
 			// Given a production copy whose selected request receives no response.
 			cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, "input", "output"), kfake.MaxVersions(kversion.V3_9_0()))
 			defer cluster.Close()
@@ -316,13 +320,14 @@ func TestProductionCopyClosesBlockedStartupAndFetchRequests(t *testing.T) {
 			defer producer.Close()
 			require.NoError(t, producer.ProduceSync(componentContext(t), &kgo.Record{Topic: "input", Value: []byte("one"), Timestamp: time.Now().Add(-time.Hour)}).FirstErr())
 			observed := holdRequests(cluster, int16(operation.key))
-			deadline, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			result := make(chan error, 1)
 			p, limits := boundedComponentPlan(t, cluster), config.Defaults("").Worker
 			// When the query is cancelled while the request is blocked.
-			go func() { result <- runComponentCopy(deadline, p, limits) }()
+			go func() { result <- runComponentCopy(ctx, p, limits) }()
 			await(t, observed, "request interception")
+			cancel()
 			// Then the runner and client cleanup return without a broker response.
 			select {
 			case err := <-result:

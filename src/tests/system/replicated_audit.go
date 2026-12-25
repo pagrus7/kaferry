@@ -38,8 +38,9 @@ const auditCaptureLimit = 64 << 20
 
 var errAuditCaptureLimit = errors.New("broker request audit exceeds bounded evidence size")
 
+// Print the active file last, so only the end of the output can be an unfinished line.
 var requestLogFiles = fmt.Sprintf(`
-for f in /opt/kafka/logs/kafka-request.log*; do
+for f in /opt/kafka/logs/kafka-request.log.* /opt/kafka/logs/kafka-request.log; do
   test -f "$f" || continue
   printf 'KAFERRY_AUDIT_FILE %%s\n' "${f##*/}"
   head -c %d "$f"
@@ -503,7 +504,8 @@ func readAuditRequests(ctx context.Context, targets []faults.Target, run func(co
 					target.Broker, time.Since(started), len(data), fmt.Sprint(cause), err)
 				return
 			}
-			outputs[index] = data
+			// The broker may still be writing its last line. A later poll reads it whole.
+			outputs[index] = data[:bytes.LastIndexByte(data, '\n')+1]
 		})
 	}
 	reads.Wait()
