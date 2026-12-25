@@ -258,7 +258,8 @@ func TestReplicatedZombieWorker(t *testing.T) {
 	require.Len(t, injection.Event.Targets, 1)
 	// Waiting for the snapshot here could let worker1 exit before we observe the transfer.
 	oracle.send(t, map[string]any{"command": "fault-injected", "window": window, "kind": "timeout",
-		"target": injection.Event, "observation": "owned worker1 coordinator upstream drops packets without immediate TCP close", "notify_snapshot": true})
+		"injected_at": float64(injection.Event.Mutations[0].Accepted.UnixMicro()) / 1e6,
+		"target":      injection.Event, "observation": "owned worker1 coordinator upstream drops packets without immediate TCP close", "notify_snapshot": true})
 	waitReplicated(ctx, t, "expired worker1 member and complete peer ownership", publisher, workers, state.transferReady)
 	aliveTransfer := []bool{!workers[0].finished(), !workers[1].finished()}
 	waitReplicated(ctx, t, "accepted peer progress while worker1 coordinator route remains cut", publisher, workers,

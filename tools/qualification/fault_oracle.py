@@ -307,7 +307,7 @@ class Oracle:
             return dict(window=window['id'])
         if kind == 'fault-injected':
             self.windows[command['window']].setdefault('injections', []).append(
-                dict(at=time.time(), kind=command['kind'], target=command['target'], observation=command['observation']))
+                dict(at=command.get('injected_at', time.time()), kind=command['kind'], target=command['target'], observation=command['observation']))
             self.sample(notify_snapshot=command.get('notify_snapshot', False))
         elif kind == 'fault-healed':
             window = self.windows[command['window']]
