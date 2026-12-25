@@ -100,7 +100,7 @@ class OwnershipAuditTest(unittest.TestCase):
             safety_case=dict(observations='case.json', sha256=hashlib.sha256(b'{}\n').hexdigest()))
         self.safety['fault_events'] = [dict(started_at=9, healed_at=21, recovery_seconds=31,
             timeout_basis={'session.timeout.ms': 6, 'socket.timeout.ms': 8, 'progress_save_timeout': 10, 'delivery_timeout': 2, 'shutdown_timeout': 5},
-            target=self.case['fault']['role'], injections=[dict(at=10.1, kind='timeout', target={
+            target=self.case['fault']['role'], injections=[dict(at=10.05, kind='timeout', target={
                 key: self.case['fault'][key] for key in ('role', 'fault', 'targets', 'start')})])]
         self.case['fault']['mutations'] = [dict(target=self.case['fault']['targets'][0],
                                                started=when(10.02), accepted=when(10.05))]
@@ -164,17 +164,26 @@ class OwnershipAuditTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'heal time differs'):
             self.validate()
 
-    def test_expiry_window_requires_causal_delay_but_allows_delayed_completion(self):
+    def test_observer_injection_time_must_match_the_accepted_cut_time(self):
+        # Given a cut accepted at 10.05 that the observer dated earlier or later.
+        for recorded in (10.04, 10.1):
+            with self.subTest(recorded=recorded):
+                self.safety['fault_events'][0]['injections'][0]['at'] = recorded
+                # When audited, then the different injection time fails.
+                with self.assertRaisesRegex(ValueError, 'injection time differs'):
+                    self.validate()
+
+    def test_expiry_window_requires_causal_delay(self):
         # Given expiry at 17s, a six-second session and one-second heartbeat.
-        for label, submission, acceptance, completion, qualifies, expected_margin in (
-                ('delayed completion', 11, 11.01, 17.5, True, 1.0),
-                ('inclusive boundary', 12, 12.01, 16.1, True, 0.0),
-                ('1ms before causal bound', 12.001, 12.011, 16.1, False, None),
-                ('expiry during preflight', 17.1, 17.2, 17.5, False, None),
-                ('expiry only 1s after submission', 16, 16.01, 16.1, False, None)):
+        for label, submission, acceptance, qualifies, expected_margin in (
+                ('delayed acceptance', 11, 17.5, True, 1.0),
+                ('inclusive boundary', 12, 12.01, True, 0.0),
+                ('1ms before causal bound', 12.001, 12.011, False, None),
+                ('expiry during preflight', 17.1, 17.2, False, None),
+                ('expiry only 1s after submission', 16, 16.01, False, None)):
             with self.subTest(case=label):
                 self.case['fault']['mutations'][0].update(started=when(submission), accepted=when(acceptance))
-                self.safety['fault_events'][0]['injections'][0]['at'] = completion
+                self.safety['fault_events'][0]['injections'][0]['at'] = acceptance
                 # When audited, then only causally possible expiry qualifies.
                 if qualifies:
                     proof = self.validate()['ownership_fencing']
@@ -200,7 +209,7 @@ class OwnershipAuditTest(unittest.TestCase):
         # Given incomplete receipts, reversed clocks, or mismatched oracle evidence.
         original_case, original_safety = copy.deepcopy(self.case), copy.deepcopy(self.safety)
         for invalid in ('missing', 'no-start', 'no-acceptance', 'reversed', 'before-preflight',
-                        'after-completion', 'wrong-target', 'oracle-mismatch', 'malformed'):
+                        'wrong-target', 'oracle-mismatch', 'malformed'):
             with self.subTest(invalid=invalid):
                 self.case, self.safety = copy.deepcopy(original_case), copy.deepcopy(original_safety)
                 self.safety['fault_events'][0]['injections'][0]['target']['mutations'] = self.case['fault']['mutations']
@@ -213,8 +222,6 @@ class OwnershipAuditTest(unittest.TestCase):
                     receipt['accepted'] = when(10.01)
                 elif invalid == 'before-preflight':
                     receipt['started'] = when(9)
-                elif invalid == 'after-completion':
-                    receipt['accepted'] = when(11)
                 elif invalid == 'wrong-target':
                     receipt['target'] = dict(broker=3)
                 elif invalid == 'oracle-mismatch':
