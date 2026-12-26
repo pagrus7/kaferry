@@ -252,6 +252,44 @@ func TestAWSIAMRetrievesRotatingCredentialsAndRedactsProviderErrors(t *testing.T
 	require.EqualError(t, err, "kafka AWS_MSK_IAM authentication failed")
 }
 
+func TestAWSIAMRenewsExpiringSDKCredentials(t *testing.T) {
+	// Given a container credential endpoint whose first credentials expire within a minute.
+	var requests atomic.Int32
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := requests.Add(1)
+		lifetime := time.Hour
+		if n == 1 {
+			lifetime = 30 * time.Second
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"AccessKeyId": fmt.Sprintf("key-%d", n), "SecretAccessKey": "private-key", "Token": "private-token",
+			"Expiration": time.Now().Add(lifetime).UTC().Format(time.RFC3339),
+		})
+	}))
+	t.Cleanup(endpoint.Close)
+	for _, name := range []string{
+		"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE",
+		"AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+		"AWS_CONTAINER_AUTHORIZATION_TOKEN", "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+	} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("AWS_CONTAINER_CREDENTIALS_FULL_URI", endpoint.URL)
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "absent"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "absent"))
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	mechanism := configuredMechanism(t, map[string]string{"sasl.mechanism": "AWS_MSK_IAM"})
+	// When brokers authenticate repeatedly, then renew the expiring credentials once and reuse the replacement.
+	for index, key := range []string{"key-1/", "key-2/", "key-2/"} {
+		_, first, err := mechanism.Authenticate(t.Context(), "b-1.fixture.kafka.us-east-1.amazonaws.com:9098")
+		require.NoError(t, err)
+		var signed map[string]string
+		require.NoError(t, json.Unmarshal(first, &signed))
+		require.Contains(t, signed["x-amz-credential"], key, "authentication %d", index+1)
+	}
+	require.Equal(t, int32(2), requests.Load(), "credential requests: one initial and one renewal")
+}
+
 func TestAWSIAMConfigurationErrorsStayRedacted(t *testing.T) {
 	// Given an explicitly selected private profile absent from otherwise valid shared configuration.
 	path := writeFixture(t, t.TempDir(), "private-config", []byte("[default]\nregion = us-east-1\n"))
