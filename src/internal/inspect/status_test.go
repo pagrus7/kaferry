@@ -175,6 +175,9 @@ func TestArchiveStatusGuidance(t *testing.T) {
 			// Then guidance reflects the verdict and any validated saved selection.
 			require.NoError(t, err)
 			require.Equal(t, tc.verdict, report.Verdict)
+			if !tc.saved && !tc.corrupt {
+				require.Equal(t, "no saved progress", report.Reason)
+			}
 			requireStatusGuidance(t, report, tc.saved)
 		})
 	}
@@ -322,6 +325,8 @@ func kafkaStatusVerdict(t *testing.T, name, verdict string, code int) {
 	require.Equal(t, code, r.ExitCode())
 	requireStatusGuidance(t, r, false)
 	switch name {
+	case "no progress":
+		require.Equal(t, "no saved progress", r.Reason)
 	case "worker threshold":
 		require.Equal(t, "worker record threshold reached", r.Reason)
 	case "mixed stops":
@@ -362,7 +367,7 @@ func requireStatusGuidance(t *testing.T, report StatusReport, savedArchiveSelect
 			next:    "To resume, rerun with the same query, group, and configuration.",
 		},
 		"limit_reached": {
-			meaning: "All selected partitions have saved stops and at least one stopped at a worker record cap.",
+			meaning: "A worker record cap stopped at least one partition, so records may remain.",
 			next:    "Rerun the same job for another allowance.",
 		},
 		"complete_within_disorder": {
@@ -377,6 +382,9 @@ func requireStatusGuidance(t *testing.T, report StatusReport, savedArchiveSelect
 			notes:   []string{completionNote},
 		},
 	}[report.Verdict]
+	if report.Reason == "no saved progress" {
+		want.next = "Running this copy starts fresh and may repeat records from earlier runs."
+	}
 	if savedArchiveSelection {
 		want.notes = append(want.notes, "This group's saved archive checkpoint fixes the file selection.")
 	}

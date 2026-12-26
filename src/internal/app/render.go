@@ -78,9 +78,11 @@ func renderEndpoint(output io.Writer, label string, endpoint inspect.Endpoint) {
 }
 
 func renderProgress(output io.Writer, report inspect.Report) {
-	fmt.Fprintf(output, "\nProgress\n  Group: %q\n", report.Group)
+	fmt.Fprintln(output, "\nProgress")
 	if report.OneOff {
-		fmt.Fprintln(output, "  ONE_OFF: each run starts fresh. Resume an unfinished run with its logged generated group name.")
+		fmt.Fprintln(output, "  Group: new each run. Resume an unfinished copy with its logged group.")
+	} else {
+		fmt.Fprintf(output, "  Group: %q\n", report.Group)
 	}
 	if file := report.Source.File; file != nil {
 		renderArchiveProgress(output, file)
@@ -113,7 +115,7 @@ func renderTopicProgress(output io.Writer, report inspect.Report) {
 			saved++
 		}
 	}
-	fmt.Fprintf(output, "  Resume: %d of %d partitions have saved offsets.\n", saved, len(report.Partitions))
+	fmt.Fprintf(output, "  Saved progress: %d of %d partitions.\n", saved, len(report.Partitions))
 	for _, partition := range report.Partitions[:min(8, len(report.Partitions))] {
 		if report.Offsets != nil || len(report.PartitionOffsets) > 0 {
 			fmt.Fprintf(output, "  Partition %d: start %d", partition.ID, partition.Start)

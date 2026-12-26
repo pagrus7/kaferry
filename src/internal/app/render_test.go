@@ -51,12 +51,12 @@ func TestTextExplanationStructuresBehaviorAndEscapesNames(t *testing.T) {
 	// When rendering, then lead with endpoints and progress, followed by behavior and limitations.
 	output := textExplanation(t, report)
 	previous := -1
-	for _, section := range []string{"Endpoints\n", "\nProgress\n", "\nTime window\n", "\nBehavior\n", "\nAttention\n", "\nPreview limits\n"} {
+	for _, section := range []string{"Endpoints\n", "\nProgress\n", "\nSource scan\n", "\nBehavior\n", "\nAttention\n", "\nPreview limits\n"} {
 		position := strings.Index(output, section)
 		require.Greater(t, position, previous)
 		previous = position
 	}
-	for _, want := range []string{`input\n\x1b`, `group\n\x1b`, "Resume: 1 of 1 partitions", "Partition 0: start 4; exclusive end 12 (saved); offset span 8", "1970-01-01T00:00:01Z (inclusive)", "1970-01-01T00:00:02Z (exclusive)", "Stop before the first visible record whose timestamp is after 1970-01-01T00:00:03Z (MAX_OUT_OF_ORDER).", "saved readable end per partition", "saved offset 1 expired", "Record errors: stop", "Output: Kaferry archive files"} {
+	for _, want := range []string{`input\n\x1b`, `group\n\x1b`, "Saved progress: 1 of 1 partitions.", "Partition 0: start 4; exclusive end 12 (saved); offset span 8", "Filter uses record timestamps.", "1970-01-01T00:00:01Z (inclusive)", "1970-01-01T00:00:02Z (exclusive)", "Stop before the first visible record whose timestamp is after 1970-01-01T00:00:03Z (MAX_OUT_OF_ORDER).", "saved readable end per partition", "saved offset 1 expired", "Record errors: stop", "Output: Kaferry archive files"} {
 		require.Contains(t, output, want)
 	}
 	for _, absent := range []string{"query-id", "topic-id", "lookup end", "Run permissions", "\x1b"} {
@@ -96,7 +96,7 @@ func TestTextExplanationDistinguishesSavedAndFreshWindows(t *testing.T) {
 	report.Partitions = append(report.Partitions, adopted, fresh)
 	// When rendering, then keep each window's origin, bounds and stop threshold distinct.
 	output := textExplanation(t, report)
-	for _, want := range []string{"Resume: 1 of 3", "Without saved offsets: 2", "saved progress", "adopted from the lowest saved partition", "NOW() preview only", "first timestamp lookup match", "1970-01-01T00:00:02Z", "1970-01-01T00:00:06Z", "1970-01-01T00:00:07Z"} {
+	for _, want := range []string{"Saved progress: 1 of 3 partitions.", "Without saved offsets: 2", "saved progress", "adopted from the lowest saved partition", "NOW() preview only", "first timestamp lookup match", "1970-01-01T00:00:02Z", "1970-01-01T00:00:06Z", "1970-01-01T00:00:07Z"} {
 		require.Contains(t, output, want)
 	}
 }
@@ -112,7 +112,7 @@ func TestTextExplanationFollowingRoutingAndSkipPolicies(t *testing.T) {
 			report.RecordErrors.RejectedTimestamp = "SKIP"
 			// When rendering, then state continuous follow, dropped-record scope, and whether the timestamp policy is known.
 			output := textExplanation(t, report)
-			for _, want := range []string{"current read-committed end", "Filter: none", "no source end (FOLLOW = ON)", "original key bytes; destination key partitioner", "Skip before writing: rejected timestamps (records dropped)", "Delivery and unclassified errors: stop"} {
+			for _, want := range []string{"Saved progress: 0 of 1 partitions.", "current read-committed end", "\nSource scan\n  Stop: no source end (FOLLOW = ON)", "original key bytes; destination key partitioner", "Skip before writing: rejected timestamps (records dropped)", "Delivery and unclassified errors: stop"} {
 				require.Contains(t, output, want)
 			}
 			if policy == "" {
@@ -168,7 +168,7 @@ func TestTextExplanationArchiveProgressAndSelection(t *testing.T) {
 			report.MaxOutOfOrderMS = nil
 			report.Source = inspect.Endpoint{Kind: "ARCHIVE", Name: "input.avro", File: &inspect.ArchiveSummary{Exists: true, SizeBytes: 500, PositionRecords: &position, Window: &window, CheckpointExists: &saved}}
 			report.Partitions = nil
-			report.OneOff = !saved
+			report.Group, report.OneOff = "ONE_OFF", !saved
 			if saved {
 				report.Source.File.Checkpoint = "saved.json"
 				report.Destination.File = &inspect.ArchiveSummary{Exists: true, SizeBytes: 120}
@@ -179,12 +179,12 @@ func TestTextExplanationArchiveProgressAndSelection(t *testing.T) {
 				require.Contains(t, output, want)
 			}
 			if saved {
-				for _, want := range []string{"saved file checkpoint", "saved.json", "Kaferry archive files", "worker completion publishes remaining files"} {
+				for _, want := range []string{`Group: "ONE_OFF"`, "saved file checkpoint", "saved.json", "Kaferry archive files", "worker completion publishes remaining files"} {
 					require.Contains(t, output, want)
 				}
 			} else {
-				require.Contains(t, output, "each run starts fresh")
-				require.Contains(t, output, "Resume an unfinished run with its logged generated group name")
+				require.Contains(t, output, "Group: new each run. Resume an unfinished copy with its logged group.\n")
+				require.NotContains(t, output, `"ONE_OFF"`)
 				require.Contains(t, output, "no saved checkpoint")
 			}
 			require.NotContains(t, output, "Stop threshold")
@@ -235,7 +235,7 @@ func TestTextExplanationSummarizesLargePartitionSets(t *testing.T) {
 			}
 			// When rendering, then aggregate bounds, disclose omitted IDs/windows, and retain all JSON rows.
 			output := textExplanation(t, report)
-			require.Contains(t, output, "Resume: 1000 of 1000")
+			require.Contains(t, output, "Saved progress: 1000 of 1000 partitions.")
 			require.Contains(t, output, "12 more warnings; see --json")
 			require.Equal(t, min(8, windows), strings.Count(output, "  From:"))
 			if windows == 1000 {

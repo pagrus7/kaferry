@@ -4,7 +4,7 @@ Try the [one-command Kafka demo](../README.md#docker-quick-start), or run `kafer
 
 ## Copy between Kafka topics
 
-Install `kaferry` on `PATH` ([installation](install.md)). Create both topics first; topic settings, ACLs and consumer-group offsets are not copied. These examples keep original partition numbers, so the destination needs every selected source partition ID; add `WITH (PARTITIONING = KEY)` after the destination topic to route by key instead ([routing](reference.md#kafka-sink)).
+Install `kaferry` on `PATH` ([installation](install.md)). Create `orders` on `prod` and `orders-copy` on `backup` first. Topic settings, ACLs and consumer-group offsets are not copied. These examples keep original partition numbers, so the destination needs every selected source partition ID; add `WITH (PARTITIONING = KEY)` after the destination topic to route by key instead ([routing](reference.md#kafka-sink)).
 
 Replace the addresses in **`connections.toml`**; add [authentication](#connections) and the required [permissions](#permissions). Kaferry copies raw bytes: ensure their formats and Schema Registry IDs work at the destination. Destination broker settings can replace timestamps or delete old records soon after copying; see [Kafka output](reference.md#kafka-sink) and [client limits](design/client-compatibility.md#kafka-input-timestamps).
 
@@ -19,7 +19,7 @@ Replace the addresses in **`connections.toml`**; add [authentication](#connectio
 Save this query as **`copy.sql`**. It copies the current backlog and stops at each partition's [saved readable end](reference.md#how-a-copy-ends). The source and destination use the `prod` and `backup` profiles above.
 
 ```sql
-INSERT INTO TOPIC 'orders@backup'
+INSERT INTO TOPIC 'orders-copy@backup'
 SELECT * FROM TOPIC 'orders@prod' WITH (GROUP = 'orders-snapshot');
 ```
 
@@ -36,7 +36,7 @@ The preview checks current metadata without testing write access. Rerunning with
 ### Try a small copy first
 
 ```sql
-INSERT INTO TOPIC 'orders@backup'
+INSERT INTO TOPIC 'orders-copy@backup'
 SELECT * FROM TOPIC 'orders@prod' WITH (GROUP = 'orders-preview')
 OPTIONS (WORKER_STOP_AFTER_RECORDS = 100);
 ```
@@ -46,7 +46,7 @@ This worker accepts up to 100 records for writing. A saved `worker_record_cap` s
 ### Copy an offset range
 
 ```sql
-INSERT INTO TOPIC 'orders@backup'
+INSERT INTO TOPIC 'orders-copy@backup'
 SELECT * FROM TOPIC 'orders@prod' WITH (GROUP = 'orders-offsets-0')
 WHERE PARTITION IN (0)
   AND RECORD_OFFSET BETWEEN 100 AND 199;
@@ -57,7 +57,7 @@ WHERE PARTITION IN (0)
 ### Copy selected partitions
 
 ```sql
-INSERT INTO TOPIC 'orders@backup'
+INSERT INTO TOPIC 'orders-copy@backup'
 SELECT * FROM TOPIC 'orders@prod' WITH (GROUP = 'orders-partition-range')
 WHERE PARTITION BETWEEN 0 AND 2;
 ```
@@ -67,7 +67,7 @@ Copies source partitions 0, 1 and 2 to their saved readable ends; all three IDs 
 ### Use different offsets per partition
 
 ```sql
-INSERT INTO TOPIC 'orders@backup'
+INSERT INTO TOPIC 'orders-copy@backup'
 SELECT * FROM TOPIC 'orders@prod' WITH (GROUP = 'orders-offset-repair')
 WHERE (PARTITION IN (0) AND RECORD_OFFSET BETWEEN 100 AND 199)
    OR (PARTITION IN (2) AND RECORD_OFFSET >= 900 AND RECORD_OFFSET < LATEST);
@@ -80,7 +80,7 @@ Copies offsets 100–199 from partition 0 and offsets from 900 up to the saved r
 Use the [Kafka setup](#copy-between-kafka-topics) to copy one hour of the current backlog.
 
 ```sql
-INSERT INTO TOPIC 'orders@backup'
+INSERT INTO TOPIC 'orders-copy@backup'
 SELECT * FROM TOPIC 'orders@prod' WITH (GROUP = 'orders-hour')
 WHERE RECORD_TIMESTAMP >= TIMESTAMP '2026-10-01T09:00:00Z'
   AND RECORD_TIMESTAMP <  TIMESTAMP '2026-10-01T10:00:00Z';
@@ -91,7 +91,7 @@ Copies records with Kafka timestamps from 09:00 inclusive to 10:00 exclusive (UT
 ### Shorten a historical scan
 
 ```sql
-INSERT INTO TOPIC 'orders@backup'
+INSERT INTO TOPIC 'orders-copy@backup'
 SELECT * FROM TOPIC 'orders@prod'
 WITH (GROUP = 'orders-hour-historical',
       MAX_OUT_OF_ORDER = INTERVAL '5' MINUTE)
@@ -104,7 +104,7 @@ With this allowance, the first visible record stamped after 10:05 UTC can stop t
 ## Keep copying new records
 
 ```sql
-INSERT INTO TOPIC 'orders@backup'
+INSERT INTO TOPIC 'orders-copy@backup'
 SELECT * FROM TOPIC 'orders@prod' WITH (GROUP = 'orders-follow', FOLLOW = ON);
 ```
 
@@ -182,7 +182,7 @@ Multiple workers can capture into one archive. Stop capture with Ctrl+C and wait
 **Replay completed files to Kafka.** A checkpoint is a file recording replay progress, stored outside the input archive. Kaferry creates the default directory, `~/.kaferry/checkpoints`, when replay starts. Run one replay process for this group:
 
 ```sh
-kaferry run -c connections.toml -e "INSERT INTO TOPIC 'orders@backup'
+kaferry run -c connections.toml -e "INSERT INTO TOPIC 'orders-copy@backup'
 SELECT * FROM ARCHIVE 'archive/orders' WITH (GROUP = 'orders-restore');"
 ```
 
@@ -207,7 +207,7 @@ TOML does not expand environment variables. Set `PROD_PASSWORD` in the environme
 
 ```sql
 WITH CONNECTION prod AS ('sasl.password' = ENV('PROD_PASSWORD'))
-INSERT INTO TOPIC 'orders@backup'
+INSERT INTO TOPIC 'orders-copy@backup'
 SELECT * FROM TOPIC 'orders@prod' WITH (GROUP = 'orders-snapshot');
 ```
 
@@ -301,7 +301,7 @@ A fingerprint conflict returns `unknown` (exit 5). For Kafka, confirm the group 
 **Continue from Kafka offsets.** Use a new named group and start at each partition's exact `position`. This skips earlier records, including any lost with the old topic. For a bounded copy, reuse each saved exclusive `captured_end`:
 
 ```sql
-INSERT INTO TOPIC 'orders@backup'
+INSERT INTO TOPIC 'orders-copy@backup'
 SELECT * FROM TOPIC 'orders@prod' WITH (GROUP = 'orders-recovery')
 WHERE (PARTITION IN (0) AND RECORD_OFFSET >= 1001 AND RECORD_OFFSET < 2000)
    OR (PARTITION IN (1) AND RECORD_OFFSET >= 801 AND RECORD_OFFSET < 1500);
@@ -316,7 +316,7 @@ Use only partitions selected by the original query:
 To resume a following copy, use a new group per original partition and only a lower offset bound:
 
 ```sql
-INSERT INTO TOPIC 'orders@backup'
+INSERT INTO TOPIC 'orders-copy@backup'
 SELECT * FROM TOPIC 'orders@prod' WITH (GROUP = 'orders-follow-recovery-p0', FOLLOW = ON)
 WHERE PARTITION IN (0) AND RECORD_OFFSET >= 1001;
 ```
@@ -356,7 +356,7 @@ Use only one replay process for a group/checkpoint directory. A different checkp
 To include capture’s remaining records in a [fresh replay selection](design/archive.md#replay-and-progress), stop every intended capture worker and wait for successful exits. If a capture failed, recover it before selecting replay input. Preview a fresh selection to check for private-file warnings:
 
 ```sh
-kaferry explain -c connections.toml -e "INSERT INTO TOPIC 'orders@backup'
+kaferry explain -c connections.toml -e "INSERT INTO TOPIC 'orders-copy@backup'
 SELECT * FROM ARCHIVE 'archive/orders' WITH (GROUP = ONE_OFF);"
 ```
 

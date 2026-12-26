@@ -447,3 +447,22 @@ func TestUnsavedExplicitOffsetEndHasLiteralOrigin(t *testing.T) {
 		require.Equal(t, "literal", partition.EndOrigin)
 	}
 }
+
+//kaferry:guarantee inspect
+func TestUnsavedLatestEndIsMarkedOnEachPartition(t *testing.T) {
+	// Given a fresh copy with a LATEST end.
+	service, p, _, _ := fixture()
+	p.Window, p.Offsets = plan.WindowSpec{}, &plan.OffsetRange{Latest: true}
+	p.MaxOutOfOrderMS = nil
+
+	// When inspecting the copy.
+	report := preview(t, service, p)
+
+	// Then each end is marked as a preview without a duplicate warning.
+	require.Len(t, report.Partitions, 2)
+	for _, partition := range report.Partitions {
+		require.NotNil(t, partition.End)
+		require.Equal(t, "preview", partition.EndOrigin)
+	}
+	require.Empty(t, report.Warnings)
+}

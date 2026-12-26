@@ -19,15 +19,32 @@ import (
 )
 
 func TestCLIInputsAndExitCodes(t *testing.T) {
-	// Given
-	for _, args := range [][]string{{}, {"bad"}, {"--version", "run"}, {"run"}, {"run", "--sql", "SELECT *", "--file", "x"}, {"run", "--sql", "SELECT *"}, {"run", "--file", "-"}, {"run", "--unknown"}} {
+	const inputRequired = "choose exactly one SQL input with -f or -e\n"
+	// Given invalid arguments or SQL.
+	for _, tc := range []struct {
+		args   []string
+		stderr string
+	}{
+		{nil, ""},
+		{[]string{"bad"}, ""},
+		{[]string{"--version", "run"}, ""},
+		{[]string{"run"}, inputRequired},
+		{[]string{"run", "copy.sql"}, inputRequired},
+		{[]string{"run", "--sql", "SELECT *", "--file", "x"}, inputRequired},
+		{[]string{"run", "--sql", "SELECT *"}, ""},
+		{[]string{"run", "--file", "-"}, ""},
+		{[]string{"run", "--unknown"}, ""},
+	} {
 		var out bytes.Buffer
 
-		// When
-		executeCode := Execute(context.Background(), args, nil, io.Discard, &out)
+		// When invoking the CLI.
+		executeCode := Execute(context.Background(), tc.args, nil, io.Discard, &out)
 
-		// Then
-		require.EqualValues(t, 2, executeCode)
+		// Then invalid input exits 2 and statement input errors name both flags.
+		require.EqualValues(t, 2, executeCode, "%v", tc.args)
+		if tc.stderr != "" {
+			require.Equal(t, tc.stderr, out.String(), "%v", tc.args)
+		}
 	}
 }
 

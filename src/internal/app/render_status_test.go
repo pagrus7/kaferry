@@ -96,7 +96,7 @@ func TestStatusRendersOnlyReportGuidance(t *testing.T) {
 			if tc.next != "" {
 				want = append(want, "Next: "+tc.next)
 			}
-			want = append(want, "Activity: "+r.Activity+".", "All statuses: kaferry help status", "")
+			want = append(want, "Activity: "+r.Activity+".", "")
 			_, guidance, found := strings.Cut(output.String(), "\n\nMeaning: ")
 			require.True(t, found, "%s", output.String())
 			require.Equal(t, strings.Join(want, "\n"), "Meaning: "+guidance)
