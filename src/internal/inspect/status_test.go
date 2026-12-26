@@ -367,7 +367,7 @@ func requireStatusGuidance(t *testing.T, report StatusReport, savedArchiveSelect
 			next:    "To resume, rerun with the same query, group, and configuration.",
 		},
 		"limit_reached": {
-			meaning: "All selected partitions stopped, at least one at a worker record cap, so records may remain.",
+			meaning: "All selected partitions have saved stops, at least one at a worker record cap, so records may remain.",
 			next:    "Rerun the same job for another allowance.",
 		},
 		"complete_within_disorder": {
@@ -383,7 +383,7 @@ func requireStatusGuidance(t *testing.T, report StatusReport, savedArchiveSelect
 		},
 	}[report.Verdict]
 	if expectFreshStart {
-		want.next = "If this copy ran before, check the group and configuration. Running it now starts fresh and can repeat records."
+		want.next = "If this copy ran before, check the source, group and configuration. Running it now starts fresh and can repeat or skip records."
 	}
 	if savedArchiveSelection {
 		want.notes = append(want.notes, "This group's saved archive checkpoint fixes the file selection.")

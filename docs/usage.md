@@ -4,7 +4,7 @@ Try the [one-command Kafka demo](../README.md#docker-quick-start), or run `kafer
 
 ## Copy between Kafka topics
 
-Install `kaferry` on `PATH` ([installation](install.md)). Create `orders-copy` on `backup` first. Topic settings, ACLs and consumer-group offsets are not copied. These examples keep original partition numbers, so the destination needs every selected source partition ID; add `WITH (PARTITIONING = KEY)` after the destination topic to route by key instead ([routing](reference.md#kafka-sink)).
+Install `kaferry` on `PATH` ([installation](install.md)). The source topic `orders` on `prod` must exist; create `orders-copy` on `backup` first. Topic settings, ACLs and consumer-group offsets are not copied. These examples keep original partition numbers, so the destination needs every selected source partition ID; add `WITH (PARTITIONING = KEY)` after the destination topic to route by key instead ([routing](reference.md#kafka-sink)).
 
 Replace the addresses in **`connections.toml`**; add [authentication](#connections) and the required [permissions](#permissions). Kaferry copies raw bytes: ensure their formats and Schema Registry IDs work at the destination. Destination broker settings can replace timestamps or delete old records soon after copying; see [Kafka output](reference.md#kafka-sink) and [client limits](design/client-compatibility.md#kafka-input-timestamps).
 

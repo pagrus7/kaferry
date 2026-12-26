@@ -151,7 +151,7 @@ func parseArgs(args []string, stderr io.Writer) (commandOptions, error) {
 		}
 	})
 	if inputs != 1 || flags.NArg() != 0 {
-		err := errors.New("choose exactly one SQL input with -f or -e")
+		err := errors.New("provide SQL with exactly one -f or -e and no other arguments")
 		fmt.Fprintln(stderr, err)
 		return options, err
 	}

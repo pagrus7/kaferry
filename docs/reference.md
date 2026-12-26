@@ -122,7 +122,7 @@ The text groups similar partitions and limits the windows, partition IDs per win
 | `unknown` | Saved progress is absent, invalid or incompatible, or the group has an incompatible active member. |
 | `running` | Kafka group activity, unsettled state or a membership change was observed. |
 | `incomplete` | Part of the selection has no saved stop. |
-| `limit_reached` | All selected partitions stopped, at least one at a worker record cap, so records may remain. |
+| `limit_reached` | All selected partitions have saved stops, at least one at a worker record cap, so records may remain. |
 | `complete_within_disorder` | All selected partitions finished and at least one stopped early under MAX_OUT_OF_ORDER. |
 | `complete` | Source processing finished for the selected finite scope: saved offset ends or the saved archive selection. |
 
