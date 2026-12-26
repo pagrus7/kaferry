@@ -68,7 +68,7 @@ func TestExplainBinaryResumesWithoutChangingKafkaOrCreatingFiles(t *testing.T) {
 	query = fmt.Sprintf("INSERT INTO ARCHIVE '%s' SELECT * FROM TOPIC '%s' WITH (GROUP=ONE_OFF, FOLLOW=ON) ", archive, source)
 	command = exec.CommandContext(ctx, binary, "explain", "-e", query, "-c", config)
 	output, err := command.CombinedOutput()
-	if err != nil || !bytes.Contains(output, []byte("ONE_OFF")) {
+	if err != nil || !bytes.Contains(output, []byte("Group: new each run.")) {
 		t.Fatal(err, string(output))
 	}
 	entries, err := os.ReadDir(directory)
