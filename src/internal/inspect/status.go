@@ -143,7 +143,7 @@ func (r *StatusReport) addGuidance(follow, savedArchiveSelection bool) {
 	switch r.Verdict {
 	case verdictUnknown:
 		if r.Reason == reasonNoSavedProgress {
-			r.Next = "If this copy ran before, check the group, configuration and checkpoint directory. Running it now starts fresh and can repeat records."
+			r.Next = "If this copy ran before, check the group and configuration. Running it now starts fresh and can repeat records."
 		} else {
 			r.Next = "Check the reason, then verify the group, query, and endpoints."
 		}
