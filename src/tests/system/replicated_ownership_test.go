@@ -232,8 +232,8 @@ func TestReplicatedZombieWorker(t *testing.T) {
 			return false
 		})
 	}
-	// Start input after the initial join has settled. Startup ownership changes
-	// must not create replay before this case's one declared fault window.
+	// Startup ownership changes must not create replay before this case's one
+	// declared fault window.
 	publisher := startReplicatedPublisher(ctx, producer, src)
 	t.Cleanup(func() { publisher.stop() })
 	state := &zombieOwnership{admin: source, audit: audit, topic: src, group: group, clients: clients}
@@ -246,8 +246,7 @@ func TestReplicatedZombieWorker(t *testing.T) {
 		timeouts,
 		"independent broker group describes two workers; every partition has saved nonempty progress")
 
-	// When worker1's coordinator upstream drops packets, keep the live pending
-	// owner exposed until the broker expires it and the peer actually saves.
+	// When worker1's coordinator upstream drops packets.
 	attemptedReplicatedFault(ctx)
 	audit.faultAttempted = true
 	injection, err := lab.Inject(ctx, role, fault)
@@ -258,7 +257,8 @@ func TestReplicatedZombieWorker(t *testing.T) {
 	require.Len(t, injection.Event.Targets, 1)
 	// Waiting for the snapshot here could let worker1 exit before we observe the transfer.
 	oracle.send(t, map[string]any{"command": "fault-injected", "window": window, "kind": "timeout",
-		"target": injection.Event, "observation": "owned worker1 coordinator upstream drops packets without immediate TCP close", "notify_snapshot": true})
+		"injected_at": float64(injection.Event.Mutations[0].Accepted.UnixMicro()) / 1e6,
+		"target":      injection.Event, "observation": "owned worker1 coordinator upstream drops packets without immediate TCP close", "notify_snapshot": true})
 	waitReplicated(ctx, t, "expired worker1 member and complete peer ownership", publisher, workers, state.transferReady)
 	aliveTransfer := []bool{!workers[0].finished(), !workers[1].finished()}
 	waitReplicated(ctx, t, "accepted peer progress while worker1 coordinator route remains cut", publisher, workers,
