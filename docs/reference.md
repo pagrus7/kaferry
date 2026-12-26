@@ -264,7 +264,7 @@ Queue/fetch overrides must be positive. Byte queue settings use KiB. Large or co
 
 ### CLI and exit codes
 
-`kaferry help` shows examples and `kaferry help sql` shows grammar and defaults. Both `kaferry help status` and `kaferry status --help` show flags and verdicts.
+`kaferry help` prints examples, `kaferry help sql` prints grammar and defaults, and `kaferry help COMMAND` or `kaferry COMMAND --help` prints that command's flags, plus verdicts for `status`. All help goes to stdout.
 
 `run`, `explain` and `status` accept exactly one input: `--file/-f path`, `--sql/-e statement`, or `--file -`. `--config/-c path` loads TOML. `explain` and `status` write text or `--json` to stdout; `run` keeps stdout empty during copies. Events are JSON on stderr; errors also print a plain-text message after cleanup. Status verdicts use stdout, including nonzero verdicts. Shutdown timeout diagnostics name the operation still running.
 

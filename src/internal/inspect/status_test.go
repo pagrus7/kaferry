@@ -383,7 +383,7 @@ func requireStatusGuidance(t *testing.T, report StatusReport, savedArchiveSelect
 		},
 	}[report.Verdict]
 	if expectFreshStart {
-		want.next = "Running this copy starts fresh and may repeat records from earlier runs."
+		want.next = "If this copy ran before, check the group, configuration and checkpoint directory. Running it now starts fresh and can repeat records."
 	}
 	if savedArchiveSelection {
 		want.notes = append(want.notes, "This group's saved archive checkpoint fixes the file selection.")

@@ -56,7 +56,7 @@ func TestTextExplanationStructuresBehaviorAndEscapesNames(t *testing.T) {
 		require.Greater(t, position, previous)
 		previous = position
 	}
-	for _, want := range []string{`input\n\x1b`, `group\n\x1b`, "Saved progress: 1 of 1 partitions.", "Partition 0: start 4; exclusive end 12 (saved); offset span 8", "Filter uses record timestamps.", "1970-01-01T00:00:01Z (inclusive)", "1970-01-01T00:00:02Z (exclusive)", "Stop before the first visible record whose timestamp is after 1970-01-01T00:00:03Z (MAX_OUT_OF_ORDER).", "saved readable end per partition", "saved offset 1 expired", "Record errors: stop", "Output: Kaferry archive files"} {
+	for _, want := range []string{`input\n\x1b`, `group\n\x1b`, "Saved progress: 1 of 1 partitions.", "Partition 0: start 4; exclusive end 12 (saved); offset span 8", "  Uses: record timestamps, not payload event time.", "1970-01-01T00:00:01Z (inclusive)", "1970-01-01T00:00:02Z (exclusive)", "Stop before the first visible record whose timestamp is after 1970-01-01T00:00:03Z (MAX_OUT_OF_ORDER).", "saved readable end per partition", "saved offset 1 expired", "Record errors: stop", "Output: Kaferry archive files"} {
 		require.Contains(t, output, want)
 	}
 	for _, absent := range []string{"query-id", "topic-id", "lookup end", "Run permissions", "\x1b"} {
