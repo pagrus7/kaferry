@@ -171,6 +171,10 @@ CI skips the promoted release if its commit matches the PR base. New [break IDs]
 
 ## Managed-service qualification
 
+For the manual cross-cluster MSK run with IAM renewal and broker recovery, follow
+[Amazon MSK qualification](msk-qualification.md). Its AWS controller provisions and
+deletes the sandbox separately from the cloud probe.
+
 Provision a sandbox and test identity separately; the lab creates/deletes unique topics but never provisions infrastructure. It needs topic-management permissions beyond ordinary copy grants. Keep private JSON outside the repository/evidence directory:
 
 ```json
@@ -189,7 +193,7 @@ Provision a sandbox and test identity separately; the lab creates/deletes unique
 }
 ```
 
-Use Kaferry connection properties for plain/SCRAM services. IAM also requires `aws_region`, AWS signer dependencies and normal credential discovery. Optional `fixture_source`/`fixture_destination` override independent-client properties, and `replication_factor` overrides broker defaults. Replace bootstrap placeholders and establish access before running:
+Use Kaferry connection properties for plain/SCRAM services. IAM also requires `aws_region`, AWS signer dependencies and normal credential discovery. Optional `fixture_source`/`fixture_destination` override independent-client properties, `fixture_aws_profile` selects an AWS profile for both fixture connections, and `replication_factor` overrides broker defaults. Replace bootstrap placeholders and establish access before running:
 
 ```sh
 python3 -m tools.qualification.qualify setup --cloud

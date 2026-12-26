@@ -1,0 +1,185 @@
+"""Protect the evidence checks against false passes."""
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from tools.qualification.broker_probe import ArchiveMessage
+from tools.qualification.msk import __main__ as controller
+from tools.qualification.msk.oracle import (
+    SMOKE_COUNTS, CheckFailure, Inconclusive, affected, check_smoke, destination_write_denied,
+    reconcile_stream, renewal_proof, resume_assignments, verify_live_progress, verify_progress,
+)
+from tools.qualification.msk.workload import Exposure, row
+
+
+def time_at(minute):
+    return f'2026-12-01T00:{minute:02d}:00+00:00'
+
+
+class Message(ArchiveMessage):
+    def __init__(self, record, offset):
+        super().__init__(dict(record, source={'partition': record['partition']}, headers=[
+            {'key': key.encode(), 'value': value} for key, value in record['headers']]))
+        self.destination_offset = offset
+
+    def offset(self):
+        return self.destination_offset
+
+
+class EvidenceTests(unittest.TestCase):
+    def test_smoke_rejects_self_consistent_short_counts(self):
+        cases = [dict(name=name, expected=count, verified=count, missing=0, duplicates=0, corrupted=0)
+                 for name, count in SMOKE_COUNTS.items()]
+        probe = dict(status='passed', binary_sha256='verified', source_cluster='a', destination_cluster='b', cases=cases)
+        check_smoke(probe, 'verified', ('a', 'b'))
+        cases[0].update(expected=6, verified=6)
+        with self.assertRaisesRegex(ValueError, 'all 15'):
+            check_smoke(probe, 'verified', ('a', 'b'))
+
+    def test_renewal_needs_the_same_process_a_reset_and_post_expiry_delivery(self):
+        process = dict(pid=101, start_ticks=234)
+        refresh = dict(process, generation=2, returned_at=time_at(16), expires_at=time_at(30))
+        proof = [refresh], process, time_at(15), time_at(16), time_at(17), True, 1, 0
+        self.assertEqual(renewal_proof(*proof), refresh)
+        for index, wrong in ((1, dict(process, start_ticks=235)), (3, time_at(14)), (4, time_at(15)),
+                             (5, False), (6, 0), (7, 1)):
+            with self.subTest(index=index):
+                candidate = list(proof)
+                candidate[index] = wrong
+                self.assertIsNone(renewal_proof(*candidate))
+
+    def test_reboot_receipt_needs_an_effect_on_the_selected_replica(self):
+        before = dict(leader=1, isr=[1, 2, 3], replicas=[1, 2, 3])
+        self.assertFalse(affected(before, before))
+        self.assertFalse(affected(before, None))
+        self.assertFalse(affected(before, dict(before, isr=[1, 2])))
+        self.assertTrue(affected(before, dict(before, leader=2)))
+        self.assertTrue(affected(before, dict(before, isr=[2, 3])))
+
+    def test_stream_rejects_loss_reordering_corruption_and_overcommit(self):
+        expected = [dict(row(n), offset=n // 4) for n in range(8)]
+        messages = [Message(record, record['offset']) for record in expected]
+        ends = [2, 2, 2, 2]
+        self.assertEqual(reconcile_stream(messages, expected, ends, [], {}, 2)['verified'], 8)
+        for observed, committed in ((messages[1:], ends), (list(reversed(messages)), ends),
+                                    (messages[:-1], ends), (messages, [3, 2, 2, 2]),
+                                    ([Message(dict(expected[0], value=b'changed'), 0), *messages[1:]], ends)):
+            with self.subTest(committed=committed, observed=len(observed)):
+                with self.assertRaises(ValueError):
+                    reconcile_stream(observed, expected, committed, [], {}, 2)
+
+    def test_replay_needs_reassignment_between_observations(self):
+        expected = [dict(row(n), offset=0) for n in range(4)]
+        messages = [Message(record, 0) for record in expected] + [Message(expected[0], 1)]
+        assignments = [dict(partition=0, position=0, time=time_at(1)),
+                       dict(partition=0, position=0, time=time_at(3))]
+        sightings = {(0, 0): time_at(2), (0, 1): time_at(4)}
+        samples = [dict(committed_at=time_at(2), committed=[0]*4)]
+        accepted = reconcile_stream(messages, expected, [1]*4, assignments, sightings, 2, samples)
+        self.assertEqual(accepted['duplicates'], 1)
+        with self.assertRaisesRegex(CheckFailure, 'unsaved replay window'):
+            reconcile_stream(messages, expected, [1]*4, assignments, sightings, 0, samples)
+        for committed in ([1]*4, None):
+            with self.assertRaisesRegex(CheckFailure, 'unsaved replay window'):
+                reconcile_stream(messages, expected, committed, assignments[:1], sightings, 2, samples)
+        with self.assertRaises(Inconclusive):
+            reconcile_stream(messages, expected, [1]*4, assignments, {}, 2, samples)
+        samples[0]['committed'][0] = 1
+        with self.assertRaisesRegex(CheckFailure, 'below independently sampled commits'):
+            reconcile_stream(messages, expected, [1]*4, assignments, sightings, 2, samples)
+
+    def test_later_output_does_not_repair_a_sampled_overcommit(self):
+        records = [dict(row(0), offset=0), dict(row(4), offset=1)]
+        messages = [Message(records[0], 0), Message(records[1], 1)]
+        sample = dict(committed=[1, 0, 0, 0], ends=[1, 0, 0, 0])
+        verify_progress(messages, records, [sample])
+        self.assertEqual(sample['confirmed'], [1, 0, 0, 0])
+        sample['committed'][0] = 2
+        with self.assertRaisesRegex(CheckFailure, 'exceeded its independently confirmed'):
+            verify_progress(messages, records, [sample])
+
+    def test_unavailable_partition_does_not_discard_observed_overcommit(self):
+        def watermark(partition, **_options):
+            if partition == 3:
+                raise TimeoutError
+            return 0, int(partition == 0)
+
+        lab = SimpleNamespace(positions=lambda *_args, **_options: [2, None, None, None],
+                              topic_partition=lambda _topic, partition: partition,
+                              kafka=SimpleNamespace(KafkaException=TimeoutError))
+        stream = Exposure(lab, {'progress_samples': []}, None, None,
+                          SimpleNamespace(get_watermark_offsets=watermark), 'src', 'dst', 'a', 'group', 0)
+        sample = stream.sample('periodic')
+        self.assertEqual(sample['ends'], [1, 0, 0, None])
+        record = dict(row(0), offset=0)
+        with self.assertRaisesRegex(CheckFailure, 'exceeded its independently confirmed'):
+            verify_progress([Message(record, 0)], [record], stream.result['progress_samples'])
+
+    def test_progress_cannot_skip_an_undelivered_source_offset(self):
+        records = [dict(row(4 * offset), offset=offset) for offset in range(3)]
+        messages = [Message(records[0], 0), Message(records[2], 1)]
+        sample = dict(committed=[3, None, None, None], ends=[2, 0, 0, 0])
+        with self.assertRaisesRegex(CheckFailure, 'exceeded its independently confirmed'):
+            verify_progress(messages, records, [sample])
+
+    def test_final_reconciliation_does_not_hide_a_delivery_stall(self):
+        expected = [dict(row(n), offset=n // 4) for n in range(8)]
+        messages = [Message(record, record['offset']) for record in expected]
+        self.assertEqual(reconcile_stream(messages, expected, [2]*4, [], {}, 2)['verified'], 8)
+        samples = [
+            dict(committed_at=time_at(0), committed=[0]*4, ends=[0]*4),
+            dict(committed_at=time_at(1), committed=[1]*4, ends=[1]*4),
+            dict(committed_at=time_at(2), committed=[2]*4, ends=[2]*4),
+        ]
+        verify_progress(messages, expected, samples)
+        self.assertEqual(verify_live_progress(samples, 60, [(time_at(0), time_at(3))]), 60)
+        with self.assertRaisesRegex(Inconclusive, 'lacked confirmed progress for 120.0s'):
+            verify_live_progress(samples[::2], 60, [(time_at(0), time_at(3))])
+
+    def test_control_fails_corrupt_output_even_after_reset(self):
+        record = dict(row(0), offset=0, submitted_at=time_at(2))
+        message = Message(dict(record, value=b'changed'), 0)
+        lab = SimpleNamespace(read=lambda *_args: [message], report={'worker_settings': {'partition_record_cap': 2}})
+        workload = SimpleNamespace(acknowledged={0: record}, verify=lambda: None)
+        stream = Exposure(lab, {'renewal': {}, 'progress_samples': []}, workload,
+                          None, None, 'src', 'dst', 'c', 'group', 0)
+        stream.process = SimpleNamespace(poll=lambda: 1)
+        stream.reset_at = stream.reset_started_at = time_at(1)
+        stream.reset_log_offset = 0
+        stream.observed_at[(0, 0)] = time_at(2)
+        with TemporaryDirectory() as directory:
+            stream.log = Path(directory) / 'cli.log'
+            stream.log.write_text('')
+            with patch.object(stream, 'sample'), patch.object(stream, 'credentials', return_value=[]):
+                with self.assertRaisesRegex(CheckFailure, 'changed bytes'):
+                    stream.check_control()
+
+    def test_source_authorization_does_not_count_as_denied_produce(self):
+        logs = '{"msg":"copy summary","submitted":1,"confirmed":0}\n'
+        error = 'TOPIC_AUTHORIZATION_FAILED: Not authorized to access topics.'
+        self.assertTrue(destination_write_denied(logs + error))
+        self.assertFalse(destination_write_denied(logs + 'poll source: ' + error))
+        self.assertFalse(destination_write_denied(error))
+
+    def test_empty_rerun_must_assign_the_verified_positions(self):
+        assignments = [dict(partition=p, position=10) for p in range(4)]
+        self.assertTrue(resume_assignments(assignments, [10]*4))
+        self.assertFalse(resume_assignments(assignments[:3], [10]*4))
+        assignments[0]['position'] += 1
+        with self.assertRaisesRegex(CheckFailure, 'different from verified progress'):
+            resume_assignments(assignments, [10]*4)
+
+    @patch.object(controller, 'aws')
+    @patch.object(controller, 'stack_info', return_value=None)
+    def test_missing_stack_does_not_prove_storage_cleanup(self, _stack, aws):
+        aws.side_effect = [{'ClusterInfoList': []}, {'Reservations': []}, {'Volumes': [{'VolumeId': 'vol-123'}]}]
+        result = controller.cleanup_state('kaferry-msk-rehearsal')
+        self.assertFalse(result['cleared'])
+        self.assertEqual(result['remaining_root_volumes'], 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

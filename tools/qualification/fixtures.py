@@ -175,7 +175,8 @@ def validate_fixture_images(images):
 
 @contextmanager
 def broker_fixture(args, spec, receipt, cancelled, *, lease_held=False):
-    with nullcontext() if lease_held else lab_lock():
+    # Cloud probes use externally managed brokers with per-run topics and files.
+    with nullcontext() if lease_held or args.suite == 'cloud' else lab_lock():
         owns_fixture = False
         try:
             if replicated_fixture(args):
