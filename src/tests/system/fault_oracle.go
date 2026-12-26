@@ -139,11 +139,16 @@ func (o *faultOracle) response(t *testing.T) map[string]any {
 
 func (o *faultOracle) command(t *testing.T, value map[string]any) map[string]any {
 	t.Helper()
+	o.send(t, value)
+	return o.response(t)
+}
+
+func (o *faultOracle) send(t *testing.T, value map[string]any) {
+	t.Helper()
 	data, err := json.Marshal(value)
 	require.NoError(t, err)
 	_, err = fmt.Fprintln(o.input, string(data))
 	require.NoError(t, err)
-	return o.response(t)
 }
 
 func (o *faultOracle) writer(process *cliProcess) {

@@ -222,8 +222,10 @@ def _validate(directory, identity=None):
         submitted, accepted = stamp(mutation['started']), stamp(mutation['accepted'])
     except (ValueError, TypeError, AttributeError) as error:
         raise ValueError('ownership mutation timestamps are malformed') from error
-    if not stamp(case['fault']['start']) <= submitted <= accepted <= injected['at']:
+    if not stamp(case['fault']['start']) <= submitted <= accepted:
         raise ValueError('ownership mutation submission/acceptance timing is inconsistent')
+    if injected['at'] != accepted:
+        raise ValueError('ownership observer injection time differs from the accepted cut time')
     if (window['target'] != case['fault']['role'] or injected['kind'] != 'timeout' or
             any(actual[key] != case['fault'][key] for key in ('role', 'fault', 'targets', 'start')) or
             not window['started_at'] <= stamp(case['fault']['start']) <= injected['at'] <= stamp(transfer['finished']) or
