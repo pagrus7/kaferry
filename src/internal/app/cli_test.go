@@ -19,7 +19,7 @@ import (
 )
 
 func TestCLIInputsAndExitCodes(t *testing.T) {
-	const inputRequired = "provide SQL with exactly one -f or -e and no other arguments\n"
+	const inputRequired = "use exactly one SQL input flag (-f or -e); positional arguments are unsupported\n"
 	// Given invalid arguments or SQL.
 	for _, tc := range []struct {
 		args   []string
@@ -30,7 +30,7 @@ func TestCLIInputsAndExitCodes(t *testing.T) {
 		{[]string{"--version", "run"}, ""},
 		{[]string{"run"}, inputRequired},
 		{[]string{"run", "copy.sql"}, inputRequired},
-		{[]string{"run", "-f", "copy.sql", "extra"}, inputRequired},
+		{[]string{"status", "-c", "config.toml", "-f", "copy.sql", "--json", "extra"}, inputRequired},
 		{[]string{"run", "--sql", "SELECT *", "--file", "x"}, inputRequired},
 		{[]string{"run", "--sql", "SELECT *"}, ""},
 		{[]string{"run", "--file", "-"}, ""},
