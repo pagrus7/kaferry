@@ -74,7 +74,7 @@ var statusVerdicts = map[string]StatusVerdict{
 	verdictIncomplete:        {4, "Part of the selection has no saved stop."},
 	verdictUnknown:           {5, "Saved progress is absent, invalid or incompatible, or the group has an incompatible active member."},
 	verdictRunning:           {6, "Kafka group activity, unsettled state or a membership change was observed."},
-	verdictLimitReached:      {7, "A worker record cap stopped at least one partition, so records may remain."},
+	verdictLimitReached:      {7, "All selected partitions stopped, at least one at a worker record cap, so records may remain."},
 }
 
 // StatusVerdicts returns the descriptions of the saved status verdicts.

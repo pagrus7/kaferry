@@ -142,7 +142,7 @@ func TestStatusExposesIncompatibleArchiveCursor(t *testing.T) {
 	require.Equal(t, new(int64(7)), report.Partitions[0].Position)
 	require.Equal(t, "old", report.Partitions[0].Fingerprint)
 	require.Equal(t, archives.source.Stop, report.Partitions[0].Stop)
-	requireStatusGuidance(t, report, true)
+	requireStatusGuidance(t, report, true, false)
 }
 
 func TestArchiveStatusGuidance(t *testing.T) {
@@ -178,7 +178,7 @@ func TestArchiveStatusGuidance(t *testing.T) {
 			if !tc.saved && !tc.corrupt {
 				require.Equal(t, "no saved progress", report.Reason)
 			}
-			requireStatusGuidance(t, report, tc.saved)
+			requireStatusGuidance(t, report, tc.saved, tc.name == "fresh selection")
 		})
 	}
 }
@@ -323,7 +323,7 @@ func kafkaStatusVerdict(t *testing.T, name, verdict string, code int) {
 	require.NoError(t, err)
 	require.Equal(t, verdict, r.Verdict)
 	require.Equal(t, code, r.ExitCode())
-	requireStatusGuidance(t, r, false)
+	requireStatusGuidance(t, r, false, name == "no progress")
 	switch name {
 	case "no progress":
 		require.Equal(t, "no saved progress", r.Reason)
@@ -347,7 +347,7 @@ func kafkaStatusVerdict(t *testing.T, name, verdict string, code int) {
 	}
 }
 
-func requireStatusGuidance(t *testing.T, report StatusReport, savedArchiveSelection bool) {
+func requireStatusGuidance(t *testing.T, report StatusReport, savedArchiveSelection, expectFreshStart bool) {
 	t.Helper()
 	const completionNote = "Completion permits filtered or skipped records, does not guarantee exactly-once writes and does not verify destination data."
 	want := map[string]struct {
@@ -367,7 +367,7 @@ func requireStatusGuidance(t *testing.T, report StatusReport, savedArchiveSelect
 			next:    "To resume, rerun with the same query, group, and configuration.",
 		},
 		"limit_reached": {
-			meaning: "A worker record cap stopped at least one partition, so records may remain.",
+			meaning: "All selected partitions stopped, at least one at a worker record cap, so records may remain.",
 			next:    "Rerun the same job for another allowance.",
 		},
 		"complete_within_disorder": {
@@ -382,7 +382,7 @@ func requireStatusGuidance(t *testing.T, report StatusReport, savedArchiveSelect
 			notes:   []string{completionNote},
 		},
 	}[report.Verdict]
-	if report.Reason == "no saved progress" {
+	if expectFreshStart {
 		want.next = "Running this copy starts fresh and may repeat records from earlier runs."
 	}
 	if savedArchiveSelection {
