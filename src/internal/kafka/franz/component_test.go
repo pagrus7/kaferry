@@ -189,6 +189,7 @@ func TestCorePositioningPrecedesClientOffsetAdjustment(t *testing.T) {
 
 //kaferry:guarantee fidelity
 func TestProductionAdaptersPreserveRawRecordsAndZeroNegativeTimestamps(t *testing.T) {
+	t.Parallel()
 	// Given raw records with duplicate and arbitrary byte header names.
 	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, "input", "output"))
 	defer cluster.Close()
