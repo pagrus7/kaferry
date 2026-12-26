@@ -57,8 +57,10 @@ func groupWindows(partitions []inspect.Partition) []windowGroup {
 }
 
 func renderWindows(output io.Writer, report inspect.Report) {
-	fmt.Fprintln(output, "\nTime window")
-	fmt.Fprintln(output, "  Uses: record timestamps, not payload event time.")
+	fmt.Fprintln(output, "\nSource scan")
+	if hasTimeFilter(report) {
+		fmt.Fprintln(output, "  Uses: record timestamps, not payload event time.")
+	}
 	groups := groupWindows(report.Partitions)
 	if file := report.Source.File; file != nil {
 		groups = []windowGroup{{window: *file.Window, origin: file.WindowOrigin}}
@@ -95,7 +97,6 @@ func renderWindowGroup(output io.Writer, report inspect.Report, group windowGrou
 
 func renderBounds(output io.Writer, window plan.Window, origin string) {
 	if window.Lower == nil && window.Upper == nil {
-		fmt.Fprintln(output, "  Filter: none.")
 		return
 	}
 	fmt.Fprintf(output, "  From: %s (inclusive)\n", formatBound(window.Lower))

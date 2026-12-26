@@ -64,5 +64,5 @@ func renderStatusGuidance(output io.Writer, r inspect.StatusReport) {
 	if r.Next != "" {
 		fmt.Fprintf(output, "Next: %s\n", r.Next)
 	}
-	fmt.Fprintf(output, "Activity: %s.\nAll statuses: kaferry help status\n", r.Activity)
+	fmt.Fprintf(output, "Activity: %s.\n", r.Activity)
 }
