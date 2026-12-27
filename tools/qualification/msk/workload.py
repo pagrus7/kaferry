@@ -5,6 +5,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
+from functools import partial
 import gc
 import hashlib
 import json
@@ -22,6 +23,7 @@ import uuid
 from tools.qualification.broker_probe import (
     client_properties, read_topic, records, sql_string, wait_topic_ready,
 )
+from .copier import Copier, stamp
 from .credentials import kafka_sockets, process_identity, reset_connections
 from .oracle import (
     PARTITIONS, CheckFailure, Inconclusive, affected, check_smoke, destination_write_denied,
@@ -40,10 +42,6 @@ POST_EXPIRY_SECONDS = 60
 CONTROL_RATE = 1
 DRAIN_SECONDS = 120
 MAX_PROGRESS_GAP_SECONDS = 60
-
-
-def stamp():
-    return datetime.now(timezone.utc).isoformat()
 
 
 def eventually(check, seconds):
@@ -214,6 +212,7 @@ class Lab:
                            checker='confluent-kafka ' + confluent_kafka.__version__,
                            librdkafka=confluent_kafka.libversion()[0], cases={})
         self.receipt_lock = Lock()
+        self.copiers = {}
         self.save()
         self.created = 0
 
@@ -256,6 +255,7 @@ class Lab:
 
     def save(self):
         with self.receipt_lock:
+            self.report['copiers'] = {name: copier.report() for name, copier in self.copiers.copy().items()}
             raw = json.dumps(self.report).encode() + b'\n'
             path = self.args.output / 'runner.json'
             temporary = path.with_suffix('.tmp')
@@ -383,15 +383,19 @@ class Lab:
         command = shlex.join(helper)
         profile.write_text(f'[profile renewal]\nregion={REGION}\ncredential_process=exec {command}\n')
         env = dict(self.environment('renewal'), AWS_CONFIG_FILE=str(profile), AWS_EC2_METADATA_DISABLED='true')
-        with log_path.open('w') as log:
-            process = subprocess.Popen([str(self.args.binary), 'run', '-c', str(conf), '-f', str(query)],
-                                       stdout=log, stderr=subprocess.STDOUT, env=env)
-            try:
-                yield process, log_path
-            finally:
-                if process.poll() is None:
-                    process.kill()
-                    process.wait()
+        args = self.args
+        private = [args.account, args.bucket, args.serverless, args.standard, args.copier_role, str(args.output.parent)]
+        for connection in self.connections:
+            private.extend(broker.rsplit(':', 1)[0] for broker in connection['bootstrap.servers'].split(','))
+        process = self.copiers[name] = Copier([str(args.binary), 'run', '-c', str(conf), '-f', str(query)],
+                                              log_path, env, private, self.save)
+        try:
+            yield process, log_path
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            process.gone.wait(5)
 
     def denied(self, result):
         src = self.make_topic(0, 'denied-in')
@@ -847,6 +851,7 @@ class Reboot:
             directions[stream.name] = dict(partition=p, before=observed[p], before_delivery=stream.last[p],
                                            before_committed=stream.last_sample['committed'])
         self.window.start_burst()
+        self.record_coordinators(result, 'at_request')
         try:
             operation = self.lab.msk.reboot_broker(ClusterArn=self.lab.args.standard,
                                                    BrokerIds=[str(broker)])['ClusterOperationArn']
@@ -863,6 +868,27 @@ class Reboot:
             result.update(burst_offset_seconds=round(burst_start - self.window.started, 3),
                           burst_seconds=round(burst_end - burst_start, 3))
         raise Inconclusive('reboot lacked an observed effect and verified recovery on both affected partitions')
+
+    def record_coordinators(self, result, moment):
+        # Lookups finish in the background so they cannot delay the reboot or its observations.
+        def finish(stream, record, future):
+            try:
+                coordinator = future.result().coordinator.id
+            except Exception:
+                return
+            # A reads from Serverless, whose broker IDs are unrelated to the rebooted Standard broker.
+            record.update(status='observed', broker=coordinator,
+                          rebooted=stream.side == 1 and coordinator == result['broker'])
+
+        for stream in self.streams:
+            record = dict(status='unavailable', broker=None, rebooted=None)
+            result.setdefault('coordinators', {}).setdefault(stream.name, {})[moment] = record
+            try:
+                future = self.lab.admin[stream.side].describe_consumer_groups(
+                    [stream.group], request_timeout=10)[stream.group]
+                future.add_done_callback(partial(finish, stream, record))
+            except Exception:
+                continue
 
     def select(self, observations):
         candidates = []
@@ -904,6 +930,7 @@ class Reboot:
                 return
             result['completed_at'] = stamp()
             self.window.stop_burst()
+            self.record_coordinators(result, 'after_completion')
             self.lab.save()
         for stream, metadata in zip(self.streams, observations):
             direction = result['directions'][stream.name]

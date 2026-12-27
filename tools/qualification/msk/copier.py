@@ -1,0 +1,116 @@
+"""Copier process whose exit and sanitized log are kept in the shareable receipt."""
+
+from collections import Counter
+from datetime import datetime, timezone
+import json
+import os
+import re
+import signal
+import subprocess
+from threading import Event, Thread
+
+KEEP_LINES = 10
+MAX_CHARACTERS = 1000
+LOG_FIELDS = ('time', 'level', 'msg', 'reason', 'partition', 'partitions', 'position', 'saved', 'confirmed',
+              'submitted', 'log_start', 'offset_gap', 'pending_entries', 'exit_code')
+# Order matters: a URL or ARN contains other private values, and an IPv6 address can end in an IPv4 one.
+PRIVATE_PATTERNS = [(re.compile(pattern), replacement) for pattern, replacement in (
+    (r'\w+://\S+', '<url>'),
+    (r'(?i)\barn(?::|%3A)[^\s"\',;)\]]+', '<arn>'),
+    (r'\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b', '<address>'),
+    (r'(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?:%[\w.-]+)?(?![\w:])', '<address>'),
+    (r'\bip-\d+-\d+-\d+-\d+[\w.-]*', '<host>'),
+    (r'(?<![\w.-])(?:[\w-]+\.){2,}[A-Za-z]{2,}(?::\d+)?\b', '<host>'),
+    (r'(?<![\w.-])[A-Za-z][\w.-]*:\d{2,5}\b', '<host>'),
+    (r'(?<=lookup )[^\s:<]+', '<host>'),
+    (r'(?<![\w<])(?:/[\w.@+-]+){2,}/?', '<path>'),
+    (r'\bA(?:KIA|SIA|ROA|IDA|GPA|IPA|NPA|NVA)[A-Z0-9]{12,}\b', '<access-key>'),
+    # Kafka error names can be this long but contain only capitals and underscores.
+    (r'(?<![\w+/=%-])(?![A-Z_]+(?![\w+/=%-]))[\w+/=%-]{32,}', '<token>'),
+    (r'\b\d{12}\b', '<account>'),
+)]
+
+
+def stamp():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def sanitize(text, private):
+    for value in sorted(private, key=len, reverse=True):
+        text = text.replace(value, '<private>')
+    for pattern, replacement in PRIVATE_PATTERNS:
+        text = pattern.sub(replacement, text)
+    return text[:MAX_CHARACTERS]
+
+
+def summarize_log(text, private):
+    entries, problems, last_error, warnings = [], [], [], Counter()
+    for line in filter(str.strip, text.splitlines()):
+        if line.startswith('{'):
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue  # A running copier may still be writing this event.
+            entry = {field: event[field] for field in LOG_FIELDS if field in event}
+            last_error = []
+            if event.get('level') == 'WARN':
+                warnings[str(event.get('msg'))] += 1
+            if event.get('level') in ('WARN', 'ERROR'):
+                problems.append(entry)
+        else:
+            # The CLI prints its terminal error as plain text after its last event.
+            entry = {'text': line}
+            last_error.append(line)
+            problems.append(entry)
+        entries.append(entry)
+
+    def clean(entry):
+        return {key: value if isinstance(value, int) else sanitize(str(value), private) for key, value in entry.items()}
+
+    ending = problems[KEEP_LINES:][-KEEP_LINES:]
+    return dict(last_error=[sanitize(line, private) for line in last_error[-KEEP_LINES:]],
+                warning_counts={sanitize(message, private): count for message, count in warnings.items()},
+                problems=dict(first=[clean(entry) for entry in problems[:KEEP_LINES]],
+                              dropped=max(0, len(problems) - 2 * KEEP_LINES),
+                              last=[clean(entry) for entry in ending]),
+                last_lines=[clean(entry) for entry in entries[-KEEP_LINES:]])
+
+
+class Copier(subprocess.Popen):
+    def __init__(self, command, log_path, env, private, on_exit):
+        self.log_path, self.private, self.on_exit = log_path, private, on_exit
+        self.launched_at, self.exited_at, self.exit_code = stamp(), None, None
+        self.harness_signals = []
+        self.gone = Event()
+        with log_path.open('w') as log:
+            super().__init__(command, stdout=log, stderr=subprocess.STDOUT, env=env)
+        Thread(target=self.watch, daemon=True).start()
+
+    def watch(self):
+        try:
+            # WNOWAIT leaves the exit status for the harness code that waits for this process.
+            state = os.waitid(os.P_PID, self.pid, os.WEXITED | os.WNOWAIT)
+            self.exit_code = state.si_status if state.si_code == os.CLD_EXITED else -state.si_status
+        except ChildProcessError:
+            self.exit_code = self.poll()
+        self.exited_at = stamp()
+        self.gone.set()
+        try:
+            self.on_exit()
+        except Exception:
+            pass  # The next receipt save records this exit too.
+
+    def send_signal(self, number):
+        if self.poll() is None:
+            self.harness_signals.append(dict(signal=signal.Signals(number).name, at=stamp()))
+        super().send_signal(number)
+
+    def report(self):
+        # Missing evidence must not change the outcome of the case.
+        try:
+            log = summarize_log(self.log_path.read_text(errors='replace'), self.private)
+        except Exception as error:
+            log = dict(log_unavailable=type(error).__name__)
+        return dict(launched_at=self.launched_at, recorded_at=stamp(), running=self.exited_at is None,
+                    exited_at=self.exited_at, exit_code=self.exit_code,
+                    harness_signals=list(self.harness_signals), **log)

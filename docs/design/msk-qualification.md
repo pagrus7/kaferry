@@ -52,7 +52,7 @@ The controller reserves the run ID in S3 and confirms the expiry schedule before
 
 ## Read the evidence
 
-Collect the S3 receipts `plan.json`, `runner.json` and `controller.json` (which includes cleanup when available). A bootstrap failure can leave the runner receipt absent. Collection saves available receipts and exits 1 if the plan or runner receipt is missing. Retain failed and inconclusive attempts. Share the receipts. Private configs, CLI logs and cached credentials stay on the encrypted runner volume.
+Collect the S3 receipts `plan.json`, `runner.json` and `controller.json` (which includes cleanup when available). A bootstrap failure can leave the runner receipt absent. Collection saves available receipts and exits 1 if the plan or runner receipt is missing. Retain failed and inconclusive attempts. Share the receipts. Private configs, full CLI logs and cached credentials stay on the encrypted runner volume, which is deleted with the runner.
 
 ```sh
 python3 -m tools.qualification.msk collect --run-id "$run" --config "$config" \
@@ -66,6 +66,13 @@ python3 -m tools.qualification.msk collect --run-id "$run" --config "$config" \
 - **Drain and resume.** After 20 minutes, A and B have 120 seconds to commit acknowledged input and stop. An independent reader verifies payloads, headers, timestamps, preserved partition order and final commits. For A, B and C, a sampled commit beyond contiguous output at the later destination read fails where that partition's end was captured. For each partition in A and B, require an advancing, verified commit sample at least once per minute before the reboot request and after full ISR returns. A same-group rerun must reassign all four partitions at their verified ends and add no output. A duplicate must be in a contiguous replay from an observed reassignment bracketed by both sightings, at or above the highest earlier sampled commit, and within the effective [`partition_record_cap`](../reference.md#worker-settings).
 
 Fixture input errors or missing required observations make the affected case inconclusive. In `runner.json`, A, B and C each record `load`: the 10-second intervals where submitted input differed from the requested rate by more than 3%, or by more than 5 records (30 in intervals that overlap the burst) if that is larger. Record checks still run. If they pass, a stream with such an interval is inconclusive. Observed loss, corruption, unexplained duplicates or progress past confirmed output fails qualification. Execution succeeds only when all cases pass and cleanup is verified.
+
+To explain a copier that exits or misbehaves, read these `runner.json` entries. They do not affect any result.
+
+- `copiers` has one entry for each launch: `a`, `b`, `c`, `denied`, and the same-group reruns `a-resume` and `b-resume`. Each gives the exit code, when the harness saw the process end, the signals the harness sent, and the plain-text error the CLI printed last. `warning_counts` counts each warning, such as `progress not saved` during the reboot. `problems` holds the first 10 and last 10 warnings and errors and counts those dropped between them. `last_lines` holds the last 10 log lines. If the run is interrupted, an entry can still say `running` and describes the copier at `recorded_at`, normally within the last minute of the sustained run.
+- `coordinators`, in the `reboot` entry, gives the broker that coordinated the A and B groups when the reboot was requested and after AWS reported completion. `rebooted` says whether it was the rebooted broker. A's group is on Serverless, so its value is always false. A failed lookup is `unavailable`.
+
+The log entries keep Kafka error text and selected event fields. Broker hostnames, IP addresses, ARNs, the account ID, the bucket name, access keys, tokens and local paths are replaced with placeholders such as `<host>`. Read these entries before sharing, because replacement in free text relies on known values and patterns.
 
 ## Tear down and check billing
 
