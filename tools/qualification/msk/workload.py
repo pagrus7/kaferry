@@ -5,6 +5,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
+import gc
 import hashlib
 import json
 import os
@@ -948,6 +949,9 @@ def main():
             subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() != args.harness_commit or
             subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=all'], text=True).strip()):
         raise CheckFailure('runner binary or clean checkout differs from the verified plan')
+    # This process keeps every record in memory until it exits. Full collections would pause both input producers
+    # long enough to miss the load target. Reference counting still frees objects that are not in cycles.
+    gc.disable()
     return 0 if Lab(args).run() else 1
 
 
