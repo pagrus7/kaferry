@@ -1,5 +1,6 @@
 """Protect the evidence checks against false passes."""
 
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -7,12 +8,12 @@ import unittest
 from unittest.mock import Mock, patch
 
 from tools.qualification.broker_probe import ArchiveMessage
-from tools.qualification.msk import __main__ as controller
+from tools.qualification.msk import __main__ as controller, workload as workload_module
 from tools.qualification.msk.oracle import (
     SMOKE_COUNTS, CheckFailure, Inconclusive, affected, check_smoke, destination_write_denied,
     reconcile_stream, renewal_proof, resume_assignments, verify_live_progress, verify_progress,
 )
-from tools.qualification.msk.workload import SECONDS, Exposure, Input, Window, require_load, row
+from tools.qualification.msk.workload import SECONDS, Exposure, Input, Window, judge, row
 
 
 def time_at(minute):
@@ -158,24 +159,47 @@ class EvidenceTests(unittest.TestCase):
                     stream.check_control()
 
     def test_load_dip_keeps_record_checks_but_cannot_pass(self):
-        for dip, status in ((0, 'passed'), (6, 'inconclusive')):
+        missed = dict(offset_seconds=10, submitted=94, expected=100)
+        for dip, load in ((5, dict(status='met', missed_intervals=[])),
+                          (6, dict(status='missed', missed_intervals=[missed]))):
             with self.subTest(dip=dip):
-                workload = Input(None, 'src')
-                workload.window, workload.rate, workload.burst = Window(), 10, False
-                workload.rate_buckets.update({bucket: 100 for bucket in range(SECONDS // 10)})
-                workload.rate_buckets[1] -= dip
-                workload.thread = Mock(is_alive=lambda: False)
-                workload.finished_at, workload.elapsed_seconds = time_at(20), SECONDS
-                workload.acknowledged = {n: row(n) for n in range(sum(workload.rate_buckets.values()))}
-                result = {}
-                stream = Exposure(None, result, workload, None, None, 'src', 'dst', 'a', 'group', 0)
-                with patch.object(stream, 'drain_and_resume') as record_checks:
-                    stream.run()
-                record_checks.assert_called_once_with()
-                result['status'] = 'passed'
-                require_load([result])
-                self.assertEqual(result['status'], status)
-                self.assertEqual(len(result['load']['missed_intervals']), bool(dip))
+                # Given three completed copies, with one short input interval on A
+                window = Window()
+                streams = []
+                for name in 'abc':
+                    workload = Input(None, 'src')
+                    workload.window, workload.rate, workload.burst = window, 10, False
+                    workload.rate_buckets.update({bucket: 100 for bucket in range(SECONDS // 10)})
+                    workload.rate_buckets[1] -= dip if name == 'a' else 0
+                    workload.thread = Mock(is_alive=lambda: False)
+                    workload.finished_at, workload.elapsed_seconds = time_at(20), SECONDS
+                    workload.acknowledged = {n: row(n) for n in range(sum(workload.rate_buckets.values()))}
+                    result = dict(renewal=dict(status='passed'), progress_samples=[])
+                    stream = Exposure(None, result, workload, None, None, 'src', 'dst', name, 'group', 0)
+                    stream.expiry = datetime.fromisoformat(time_at(15))
+                    streams.append(stream)
+
+                # When each stream finishes its record checks
+                for stream in streams:
+                    with patch.object(stream, 'check_control' if stream.frozen else 'drain_and_resume') as record_checks:
+                        stream.run()
+                    record_checks.assert_called_once_with()
+                    stream.result['status'] = 'passed'
+                self.assertEqual(streams[0].result['load'], load)
+
+                # Then the short interval still makes the sustained case inconclusive
+                healthy = dict(healthy=dict(at=time_at(8)))
+                case = dict(reboot=dict(status='passed', request_at=time_at(3), completed_at=time_at(7),
+                                        directions=dict(a=healthy, b=healthy)))
+                with patch.object(workload_module, 'verify_live_progress', return_value=30):
+                    if dip == 5:
+                        judge(case, streams, window)
+                    else:
+                        with self.assertRaisesRegex(Inconclusive, 'lacked input'):
+                            judge(case, streams, window)
+                        self.assertIn('missed the load target', streams[0].result['reason'])
+                self.assertEqual([stream.result['status'] for stream in streams],
+                                 ['passed' if dip == 5 else 'inconclusive', 'passed', 'passed'])
 
     def test_source_authorization_does_not_count_as_denied_produce(self):
         logs = '{"msg":"copy summary","submitted":1,"confirmed":0}\n'

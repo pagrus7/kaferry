@@ -159,11 +159,38 @@ class Input:
         return dict(status='missed' if missed else 'met', missed_intervals=missed)
 
 
-def require_load(streams):
+def judge(result, streams, window):
+    a, b, control = (stream.result for stream in streams)
+    renewal = result['renewal'] = dict(status='inconclusive')
+    completed = result['reboot'].get('completed_at')
+    expiries = [stream.expiry for stream in streams]
+    if completed and all(expiries):
+        cutoff = min(expiries) - timedelta(seconds=EXPIRY_MARGIN_SECONDS)
+        renewal['reboot_deadline'] = cutoff.isoformat()
+        renewal['reboot_completed_in_time'] = datetime.fromisoformat(completed) <= cutoff
+    if renewal.get('reboot_completed_in_time') and all(
+            stream['renewal']['status'] == 'passed' for stream in (a, b, control)):
+        renewal['status'] = 'passed'
+    outcomes = [a, b, control, result['reboot']]
+    if any(case['status'] == 'failed' for case in outcomes):
+        raise CheckFailure('a sustained copy, negative control or reboot check failed')
+    if result['reboot']['status'] == 'passed':
+        for stream in streams[:2]:
+            if stream.result['status'] == 'passed':
+                direction = result['reboot']['directions'][stream.name]
+                try:
+                    stream.result['max_healthy_progress_gap_seconds'] = verify_live_progress(
+                        stream.result['progress_samples'], MAX_PROGRESS_GAP_SECONDS,
+                        [(window.started_at, result['reboot']['request_at']),
+                         (direction['healthy']['at'], window.ends_at)])
+                except Inconclusive as error:
+                    stream.result.update(status='inconclusive', reason=str(error))
     # Record checks finish first, so a load miss cannot hide a copy failure or pass as full qualification.
-    for stream in streams:
+    for stream in (a, b, control):
         if stream['status'] == 'passed' and stream['load']['status'] != 'met':
             stream.update(status='inconclusive', reason='record checks passed, but fixture input missed the load target')
+    if any(case['status'] == 'inconclusive' for case in outcomes) or renewal['status'] != 'passed':
+        raise Inconclusive('the sustained run lacked input, recovery or renewal evidence')
 
 
 class Lab:
@@ -429,34 +456,7 @@ class Lab:
             self.check(recovery, lambda: reboot.run(recovery), 'reboot')
             for task in background + copies:
                 task.result()
-        a, b, control = (stream.result for stream in streams)
-        renewal = result['renewal'] = dict(status='inconclusive')
-        completed = result['reboot'].get('completed_at')
-        expiries = [stream.expiry for stream in streams]
-        if completed and all(expiries):
-            cutoff = min(expiries) - timedelta(seconds=EXPIRY_MARGIN_SECONDS)
-            renewal['reboot_deadline'] = cutoff.isoformat()
-            renewal['reboot_completed_in_time'] = datetime.fromisoformat(completed) <= cutoff
-        if renewal.get('reboot_completed_in_time') and all(
-                stream['renewal']['status'] == 'passed' for stream in (a, b, control)):
-            renewal['status'] = 'passed'
-        outcomes = [a, b, control, result['reboot']]
-        if any(case['status'] == 'failed' for case in outcomes):
-            raise CheckFailure('a sustained copy, negative control or reboot check failed')
-        if result['reboot']['status'] == 'passed':
-            for stream in streams[:2]:
-                if stream.result['status'] == 'passed':
-                    direction = result['reboot']['directions'][stream.name]
-                    try:
-                        stream.result['max_healthy_progress_gap_seconds'] = verify_live_progress(
-                            stream.result['progress_samples'], MAX_PROGRESS_GAP_SECONDS,
-                            [(window.started_at, result['reboot']['request_at']),
-                             (direction['healthy']['at'], window.ends_at)])
-                    except Inconclusive as error:
-                        stream.result.update(status='inconclusive', reason=str(error))
-        require_load([a, b, control])
-        if any(case['status'] == 'inconclusive' for case in outcomes) or renewal['status'] != 'passed':
-            raise Inconclusive('the sustained run lacked input, recovery or renewal evidence')
+        judge(result, streams, window)
 
     def prepare_stream(self, stack, result, name, side):
         report = result[name] = dict(source_cluster=self.cluster_ids[side],
@@ -949,7 +949,7 @@ def main():
             subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() != args.harness_commit or
             subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=all'], text=True).strip()):
         raise CheckFailure('runner binary or clean checkout differs from the verified plan')
-    # This process keeps every record in memory until it exits. Full collections would pause both input producers
+    # This process keeps every record in memory until it exits. Full collections can pause the input producers
     # long enough to miss the load target. Reference counting still frees objects that are not in cycles.
     gc.disable()
     return 0 if Lab(args).run() else 1
