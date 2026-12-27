@@ -60,30 +60,33 @@ def summarize_log(text, private):
         else:
             # The CLI prints its terminal error as plain text after its last event.
             entry = {'text': line}
-            last_error.append(line)
+            last_error.append(entry)
             problems.append(entry)
         entries.append(entry)
 
     def clean(entry):
         return {key: value if isinstance(value, int) else sanitize(str(value), private) for key, value in entry.items()}
 
-    ending = problems[KEEP_LINES:][-KEEP_LINES:]
-    return dict(last_error=[sanitize(line, private) for line in last_error[-KEEP_LINES:]],
+    def ends(items):
+        # A Go panic states its cause first and then prints a long trace.
+        return dict(first=[clean(entry) for entry in items[:KEEP_LINES]],
+                    dropped=max(0, len(items) - 2 * KEEP_LINES),
+                    last=[clean(entry) for entry in items[KEEP_LINES:][-KEEP_LINES:]])
+
+    return dict(last_error=ends(last_error), problems=ends(problems),
                 warning_counts={sanitize(message, private): count for message, count in warnings.items()},
-                problems=dict(first=[clean(entry) for entry in problems[:KEEP_LINES]],
-                              dropped=max(0, len(problems) - 2 * KEEP_LINES),
-                              last=[clean(entry) for entry in ending]),
                 last_lines=[clean(entry) for entry in entries[-KEEP_LINES:]])
 
 
 class Copier(subprocess.Popen):
-    def __init__(self, command, log_path, env, private, on_exit):
-        self.log_path, self.private, self.on_exit = log_path, private, on_exit
+    def __init__(self, command, log_path, env, private, save):
+        self.log_path, self.private, self.save = log_path, private, save
         self.launched_at, self.exited_at, self.exit_code = stamp(), None, None
         self.harness_signals = []
         self.gone = Event()
         with log_path.open('w') as log:
             super().__init__(command, stdout=log, stderr=subprocess.STDOUT, env=env)
+        Thread(target=self.save_receipt, daemon=True).start()
         Thread(target=self.watch, daemon=True).start()
 
     def watch(self):
@@ -92,13 +95,16 @@ class Copier(subprocess.Popen):
             state = os.waitid(os.P_PID, self.pid, os.WEXITED | os.WNOWAIT)
             self.exit_code = state.si_status if state.si_code == os.CLD_EXITED else -state.si_status
         except ChildProcessError:
-            self.exit_code = self.poll()
+            self.exit_code = self.wait()  # The harness collected the status first.
         self.exited_at = stamp()
         self.gone.set()
+        self.save_receipt()
+
+    def save_receipt(self):
         try:
-            self.on_exit()
+            self.save()
         except Exception:
-            pass  # The next receipt save records this exit too.
+            pass  # The next save by the harness includes this copier.
 
     def send_signal(self, number):
         if self.poll() is None:

@@ -242,11 +242,17 @@ class EvidenceTests(unittest.TestCase):
                     self.assertNotIn(value, receipt)
                 self.assertEqual(summary['problems']['first'][0],
                                  dict(time=time_at(2), level='WARN', msg=warning, partitions=4, reason=reason))
-                self.assertEqual(summary['last_error'][-1], lines[-1])
-                self.assertIn('connect: connection reset by peer', summary['last_error'][-2])
+                self.assertEqual(summary['last_error']['first'][-1], dict(text=lines[-1]))
+                self.assertIn('connect: connection reset by peer', summary['last_error']['first'][-2]['text'])
                 self.assertEqual(summary['warning_counts'], {warning: 24})
                 self.assertEqual(summary['problems']['dropped'], 9)
                 self.assertEqual(len(summary['last_lines']), 10)
+
+                # And a panic keeps its cause when a long trace follows it
+                trace = [f'\t{work}/release-source/src/main.go:{number} +0x1d' for number in range(30)]
+                panic = summarize_log('\n'.join([*lines[:24], 'panic: assignment to entry in nil map', *trace]), known)
+                self.assertEqual(panic['last_error']['first'][0]['text'], 'panic: assignment to entry in nil map')
+                self.assertNotIn(work, json.dumps(panic))
 
     def test_empty_rerun_must_assign_the_verified_positions(self):
         assignments = [dict(partition=p, position=10) for p in range(4)]
