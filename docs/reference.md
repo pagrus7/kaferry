@@ -204,7 +204,7 @@ While a Kafka-source copy runs, a progress save that fails because the group is 
 
 After the worker's first assignment, reading also keeps retrying connection attempts that are reset, unreachable or closed during negotiation, and failed DNS lookups, and logs `source unavailable; Kafka client will retry`. Before that assignment the same errors exit `1`, including for a worker that joins the group during an outage. A long outage therefore shows as warnings, not a process exit. With [metrics](#observability) enabled, `progress.last_success` stops advancing.
 
-Saves for a new assignment and before the worker stops are not retried. If one fails, the worker exits `1`, and a restart copies the unsaved records again.
+When a worker receives partitions, including after a rebalance, it reads saved progress, looks up offsets and saves the starting positions. These steps and the save before the worker stops are not retried. If one fails, the worker exits `1`, and a restart copies the unsaved records again.
 
 On assignment or restart, saved Kafka progress below the retained log start resumes at that log start and logs the stable diagnostic label `expired source position` with `partition`, `saved`, `log_start` and `offset_gap`. The gap is an offset difference, not a lost-record count; deleted input cannot be recovered. Saved progress above log end fails. A saved captured end outside retained positions also fails. Fresh explicit offset bounds outside retained positions fail instead of skipping.
 
