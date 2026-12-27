@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"syscall"
 
 	core "github.com/pagrus7/kaferry/src/internal/copy"
@@ -111,7 +112,21 @@ func transientFailure(err error) error {
 
 // An established source may still have the old leader or coordinator address.
 func brokerUnreachable(err error) bool {
-	return errors.Is(err, syscall.ECONNREFUSED)
+	return errors.Is(err, syscall.ECONNREFUSED) || connectionFailed(err)
+}
+
+// connectionFailed matches connections that a wrong address or security setting
+// also prevents. Source retries them only after the group's first assignment.
+// Authentication rejections are broker error codes and do not match.
+func connectionFailed(err error) bool {
+	for _, code := range []syscall.Errno{syscall.ECONNRESET, syscall.EHOSTUNREACH, syscall.ENETUNREACH} {
+		if errors.Is(err, code) {
+			return true
+		}
+	}
+	var closed *kgo.ErrFirstReadEOF
+	var lookup *net.DNSError
+	return errors.As(err, &closed) || errors.As(err, &lookup)
 }
 
 func emptyBatchEnd(position int64, topic string, p *kmsg.FetchResponseTopicPartition) (int64, error) {

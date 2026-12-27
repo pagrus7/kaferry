@@ -56,6 +56,7 @@ func (s *Source) lifecycle(ctx context.Context, event lifecycleEvent) error {
 			return failure
 		}
 	}
+	s.assigned = true
 	return s.life.Assign(positioned.Assignments)
 }
 

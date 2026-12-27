@@ -64,7 +64,7 @@ func (r *Runner) Assign(assignments []Assignment) error {
 }
 func (r *Runner) Revoke(partitions []int32, lost bool) error {
 	if !lost {
-		if err := r.save(partitions, true); err != nil {
+		if err := r.save(partitions, r.released); err != nil {
 			r.failure = err
 		}
 	}
@@ -186,7 +186,7 @@ func (r *Runner) checkpoint(ctx context.Context) error {
 	if err := r.flush(ctx); err != nil {
 		return err
 	}
-	return r.commit(r.ids())
+	return r.savePeriodically()
 }
 
 func (r *Runner) accept(ctx context.Context, event Event) error {
