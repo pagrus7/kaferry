@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tools.qualification.broker_probe import ArchiveMessage
 from tools.qualification.msk import __main__ as controller
@@ -12,7 +12,7 @@ from tools.qualification.msk.oracle import (
     SMOKE_COUNTS, CheckFailure, Inconclusive, affected, check_smoke, destination_write_denied,
     reconcile_stream, renewal_proof, resume_assignments, verify_live_progress, verify_progress,
 )
-from tools.qualification.msk.workload import Exposure, row
+from tools.qualification.msk.workload import SECONDS, Exposure, Input, Window, require_load, row
 
 
 def time_at(minute):
@@ -156,6 +156,26 @@ class EvidenceTests(unittest.TestCase):
             with patch.object(stream, 'sample'), patch.object(stream, 'credentials', return_value=[]):
                 with self.assertRaisesRegex(CheckFailure, 'changed bytes'):
                     stream.check_control()
+
+    def test_load_dip_keeps_record_checks_but_cannot_pass(self):
+        for dip, status in ((0, 'passed'), (6, 'inconclusive')):
+            with self.subTest(dip=dip):
+                workload = Input(None, 'src')
+                workload.window, workload.rate, workload.burst = Window(), 10, False
+                workload.rate_buckets.update({bucket: 100 for bucket in range(SECONDS // 10)})
+                workload.rate_buckets[1] -= dip
+                workload.thread = Mock(is_alive=lambda: False)
+                workload.finished_at, workload.elapsed_seconds = time_at(20), SECONDS
+                workload.acknowledged = {n: row(n) for n in range(sum(workload.rate_buckets.values()))}
+                result = {}
+                stream = Exposure(None, result, workload, None, None, 'src', 'dst', 'a', 'group', 0)
+                with patch.object(stream, 'drain_and_resume') as record_checks:
+                    stream.run()
+                record_checks.assert_called_once_with()
+                result['status'] = 'passed'
+                require_load([result])
+                self.assertEqual(result['status'], status)
+                self.assertEqual(len(result['load']['missed_intervals']), bool(dip))
 
     def test_source_authorization_does_not_count_as_denied_produce(self):
         logs = '{"msg":"copy summary","submitted":1,"confirmed":0}\n'

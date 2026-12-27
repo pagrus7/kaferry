@@ -146,12 +146,23 @@ class Input:
     def verify(self):
         if self.errors or len(self.acknowledged) != sum(self.rate_buckets.values()):
             raise Inconclusive('fixture producer did not acknowledge all submitted input')
+
+    def load(self):
+        missed = []
         for bucket, start in enumerate(range(0, SECONDS, 10)):
             end = min(start + 10, SECONDS)
             burst = self.window.burst_overlap(self.window.started + start, self.window.started + end) if self.burst else 0
             expected = self.rate * (end - start) + (BURST_RATE - self.rate) * burst
             if abs(self.rate_buckets[bucket] - expected) > max(30 if burst else 5, expected * 0.03):
-                raise Inconclusive('fixture producer did not sustain the requested rate')
+                missed.append(dict(offset_seconds=start, submitted=self.rate_buckets[bucket], expected=round(expected)))
+        return dict(status='missed' if missed else 'met', missed_intervals=missed)
+
+
+def require_load(streams):
+    # Record checks finish first, so a load miss cannot hide a copy failure or pass as full qualification.
+    for stream in streams:
+        if stream['status'] == 'passed' and stream['load']['status'] != 'met':
+            stream.update(status='inconclusive', reason='record checks passed, but fixture input missed the load target')
 
 
 class Lab:
@@ -442,6 +453,7 @@ class Lab:
                              (direction['healthy']['at'], window.ends_at)])
                     except Inconclusive as error:
                         stream.result.update(status='inconclusive', reason=str(error))
+        require_load([a, b, control])
         if any(case['status'] == 'inconclusive' for case in outcomes) or renewal['status'] != 'passed':
             raise Inconclusive('the sustained run lacked input, recovery or renewal evidence')
 
@@ -695,6 +707,7 @@ class Exposure:
         finally:
             self.workload.thread.join()
             self.result['input'] = self.workload.report()
+            self.result['load'] = self.workload.load()
         if self.frozen:
             self.check_control()
         else:
