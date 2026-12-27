@@ -13,8 +13,9 @@ KEEP_LINES = 10
 MAX_CHARACTERS = 1000
 LOG_FIELDS = ('time', 'level', 'msg', 'reason', 'partition', 'partitions', 'position', 'saved', 'confirmed',
               'submitted', 'log_start', 'offset_gap', 'pending_entries', 'exit_code')
-# Placeholder and pattern pairs, applied in order: a URL or ARN contains other private values, and an IPv6 address
-# can end in an IPv4 one. The token pattern skips Kafka error names, which are only capitals and underscores.
+# Placeholder and pattern pairs, one per line. Order matters: a URL or ARN contains other private values, and an
+# IPv6 address can end in an IPv4 one. Patterns cannot contain spaces; write \s. The token pattern skips Kafka
+# error names, which are only capitals and underscores.
 PRIVATE_PATTERNS = [(re.compile(pattern), placeholder) for placeholder, pattern in map(str.split, r'''
 <url>         \w+://\S+
 <arn>         (?i)\barn(?::|%3A)[^\s"',;)\]]+
