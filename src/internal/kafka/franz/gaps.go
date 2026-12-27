@@ -116,8 +116,8 @@ func brokerUnreachable(err error) bool {
 }
 
 // connectionFailed matches connections that a wrong address or security setting
-// also prevents. Source retries them only after the group's first assignment.
-// Authentication rejections are broker error codes and do not match.
+// also prevents. Before the first assignment, Source retries only those that the
+// client itself considers retryable. Broker authentication errors do not match.
 func connectionFailed(err error) bool {
 	for _, code := range []syscall.Errno{syscall.ECONNRESET, syscall.EHOSTUNREACH, syscall.ENETUNREACH} {
 		if errors.Is(err, code) {

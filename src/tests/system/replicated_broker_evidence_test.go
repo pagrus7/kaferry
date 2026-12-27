@@ -155,6 +155,8 @@ func (w *brokerWorkEvidence) add(row brokerWorkRow) error {
 
 // Exit codes and Kaferry operation labels identify a failed copy; dependency
 // diagnostics are retained verbatim without interpreting their wording or order.
+// Periodic saves are retried, so a failed save alone comes from a save at
+// assignment or before exit and does not explain a fault exit.
 func brokerContextualFailure(logs string, proof *brokerFailureProof) (string, bool) {
 	lines := brokerTerminals(logs)
 	terminal := strings.Join(lines, "\n")
@@ -164,8 +166,7 @@ func brokerContextualFailure(logs string, proof *brokerFailureProof) (string, bo
 	}
 	labelled := false
 	for _, line := range lines {
-		labelled = labelled || strings.HasPrefix(line, "poll source: ") || strings.HasPrefix(line, "save progress: ") ||
-			strings.HasPrefix(line, "shutdown timed out while ")
+		labelled = labelled || strings.HasPrefix(line, "poll source: ") || strings.HasPrefix(line, "shutdown timed out while ")
 	}
 	unconfirmed := work.Summary != nil && work.Summary.Submitted > work.Summary.Confirmed
 	return terminal, labelled || unconfirmed

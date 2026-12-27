@@ -324,6 +324,7 @@ func TestPollReturnsTerminalFetchErrorWithoutDelivery(t *testing.T) {
 	}
 }
 
+//kaferry:guarantee errors
 func TestFailedConnectionsStopTheSourceOnlyBeforeItsFirstAssignment(t *testing.T) {
 	reset := os.NewSyscallError("connect", syscall.ECONNRESET)
 	for _, tc := range []struct {
@@ -344,7 +345,7 @@ func TestFailedConnectionsStopTheSourceOnlyBeforeItsFirstAssignment(t *testing.T
 				// When fetching fails, before and then after an assignment is processed.
 				source.pump.fetched <- fetchResult{err: tc.failure, done: make(chan struct{})}
 				_, err := source.Poll(t.Context(), time.Second)
-				// Then only failures that cannot be a moved broker stop the source.
+				// Then failed connections stop it only before the assignment; rejected credentials always do.
 				require.Equal(t, stops, err != nil, "assigned=%t: %v", source.assigned, err)
 				source.err = nil
 				require.NoError(t, source.lifecycle(t.Context(), lifecycleEvent{answer: make(chan lifecycleAnswer, 1)}))

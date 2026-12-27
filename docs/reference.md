@@ -200,7 +200,11 @@ Asynchronous broker failures, authentication/authorization errors, out-of-range 
 
 The stable diagnostic labels `poll source` and `save progress` identify source polling and saving confirmed progress. Polling can include assignment, position and destination-routing checks; these labels identify the operation, not the failed broker or network path.
 
-If a running Kafka-source copy cannot save progress because its group is rebalancing or a broker is unavailable, it logs the warning `progress not saved; copying continues and the save will be retried` with `partitions` and `reason`. It keeps retrying without a time limit, so watch for repeated warnings during a long outage; with [metrics](#observability) enabled, `progress.last_success` stops advancing. Stopping the worker before a save succeeds exits `1` if its last save also fails; a restart then copies the unsaved records again.
+While a Kafka-source copy runs, a progress save that fails because the group is rebalancing or a broker is unavailable logs the warning `progress not saved; copying continues and the save will be retried` with `partitions` and `reason`. The worker tries again at least one second later, without a time limit. Unsaved records still count toward the [worker caps](#worker-settings), so reading pauses at a cap until a save succeeds.
+
+After the worker's first assignment, reading also keeps retrying connection attempts that are reset, unreachable or closed during negotiation, and failed DNS lookups, and logs `source unavailable; Kafka client will retry`. Before that assignment the same errors exit `1`, including for a worker that joins the group during an outage. A long outage therefore shows as warnings, not a process exit. With [metrics](#observability) enabled, `progress.last_success` stops advancing.
+
+Saves for a new assignment and before the worker stops are not retried. If one fails, the worker exits `1`, and a restart copies the unsaved records again.
 
 On assignment or restart, saved Kafka progress below the retained log start resumes at that log start and logs the stable diagnostic label `expired source position` with `partition`, `saved`, `log_start` and `offset_gap`. The gap is an offset difference, not a lost-record count; deleted input cannot be recovered. Saved progress above log end fails. A saved captured end outside retained positions also fails. Fresh explicit offset bounds outside retained positions fail instead of skipping.
 

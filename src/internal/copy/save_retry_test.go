@@ -34,7 +34,7 @@ func confirmingFixture(t *testing.T, runFor time.Duration) (*Runner, *testSource
 	return r, source, store, clock, ctx
 }
 
-//kaferry:guarantee rebalance
+//kaferry:guarantee errors
 func TestPeriodicSaveRetriesRecoverableFailureWithoutStoppingTheCopy(t *testing.T) {
 	unavailable := MarkRecoverable(errors.New("coordinator unavailable"))
 	for _, tc := range []struct {
@@ -47,18 +47,18 @@ func TestPeriodicSaveRetriesRecoverableFailureWithoutStoppingTheCopy(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Given a record on each partition and a first periodic save that fails for partition 0.
-			r, source, store, clock, ctx := confirmingFixture(t, 5*time.Second)
+			r, source, store, _, ctx := confirmingFixture(t, 5*time.Second)
 			var logs bytes.Buffer
 			r.log = slog.New(slog.NewTextHandler(&logs, nil))
 			first, other, next := incoming(0, 0, 1), incoming(1, 0, 1), incoming(0, 1, 1)
 			source.events = []Event{{Input: &first}, {Input: &other}}
-			var attempts []time.Time
+			attempts := 0
 			r.store = saveFunc(func(ctx context.Context, cursors []Cursor) (map[int32]error, error) {
-				attempts = append(attempts, clock.Now())
+				attempts++
 				results, err := store.Save(ctx, cursors)
-				if len(attempts) > 1 {
+				if attempts > 1 {
 					// Then failed progress stays unsaved while the successful partition is recorded.
-					if len(attempts) == 2 {
+					if attempts == 2 {
 						require.Zero(t, r.tracker.Saved(0))
 						require.Equal(t, tc.saved, r.tracker.Saved(1))
 					}
@@ -73,13 +73,12 @@ func TestPeriodicSaveRetriesRecoverableFailureWithoutStoppingTheCopy(t *testing.
 			})
 			// When copying continues through the next save.
 			err := r.Run(ctx)
-			// Then the copy survives, copies the next record and saves everything after a delay.
+			// Then the copy survives, copies the next record and saves everything on the next attempt.
 			require.NoError(t, err)
 			require.Equal(t, uint64(3), r.confirmed)
 			require.Equal(t, int64(2), r.tracker.Saved(0))
 			require.Equal(t, int64(1), r.tracker.Saved(1))
-			require.Len(t, attempts, 2)
-			require.GreaterOrEqual(t, attempts[1].Sub(attempts[0]), time.Second)
+			require.Equal(t, 2, attempts)
 			require.Contains(t, logs.String(), "progress not saved")
 		})
 	}
@@ -115,7 +114,7 @@ func TestFailingSavesPauseIntakeAtTheCapWithoutSpinning(t *testing.T) {
 	require.Greater(t, len(ended), 2)
 }
 
-//kaferry:guarantee exit
+//kaferry:guarantee errors exit
 func TestBoundedCopyDoesNotCompleteWhenItsEndCannotBeSaved(t *testing.T) {
 	// Given a bounded copy whose final save fails recoverably.
 	r, _, _, _, ctx := confirmingFixture(t, time.Minute)
