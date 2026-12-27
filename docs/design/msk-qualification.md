@@ -69,9 +69,9 @@ Fixture input errors or missing required observations make the affected case inc
 
 To explain a copier that exits or misbehaves, read these `runner.json` entries. They do not affect any result.
 
-- `copiers` has one entry for each launch: `a`, `b`, `c`, `denied`, and the same-group reruns `a-resume` and `b-resume`. The cloud probes report only their exit code and cases.
+- `copiers` has one entry for each launch: `a`, `b`, `c`, `denied`, and the same-group reruns `a-resume` and `b-resume`. Copiers started by the cloud probes are not listed; `cases.cloud-forward` and `cases.cloud-reverse` record their `cli_exit` and results.
   - `exit_code` is negative when a signal ended the process. `exited_at` is when the harness saw it end.
-  - `harness_signals` lists the signals the harness sent. It stops A and B with `SIGINT`, uses `SIGSTOP` and `SIGCONT` around the connection reset, and ends C with `SIGKILL` if C is still running.
+  - `harness_signals` lists the signals the harness sent. It stops A, B and their reruns with `SIGINT`, uses `SIGSTOP` and `SIGCONT` around the connection reset, and sends `SIGKILL` to any copier still running when its check ends. That is normal for C.
   - `last_error` holds the plain-text lines the CLI printed after its last log event. `problems` holds all warnings, errors and plain-text lines. Each keeps the first 10 and last 10 and counts those dropped between them.
   - `warning_counts` counts warnings by message, such as `progress not saved` during the reboot. `last_lines` holds the last 10 log lines.
   - If the runner stops before the harness finishes, an entry can still say `running`. It describes the copier at `recorded_at`, when the receipt was last saved.

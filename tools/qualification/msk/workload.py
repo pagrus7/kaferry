@@ -389,6 +389,7 @@ class Lab:
             private.extend(broker.rsplit(':', 1)[0] for broker in connection['bootstrap.servers'].split(','))
         process = self.copiers[name] = Copier([str(args.binary), 'run', '-c', str(conf), '-f', str(query)],
                                               log_path, env, private, self.save)
+        Thread(target=process.save_receipt, daemon=True).start()
         try:
             yield process, log_path
         finally:

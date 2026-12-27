@@ -86,7 +86,6 @@ class Copier(subprocess.Popen):
         self.gone = Event()
         with log_path.open('w') as log:
             super().__init__(command, stdout=log, stderr=subprocess.STDOUT, env=env)
-        Thread(target=self.save_receipt, daemon=True).start()
         Thread(target=self.watch, daemon=True).start()
 
     def watch(self):
