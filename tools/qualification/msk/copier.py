@@ -13,22 +13,22 @@ KEEP_LINES = 10
 MAX_CHARACTERS = 1000
 LOG_FIELDS = ('time', 'level', 'msg', 'reason', 'partition', 'partitions', 'position', 'saved', 'confirmed',
               'submitted', 'log_start', 'offset_gap', 'pending_entries', 'exit_code')
-# Order matters: a URL or ARN contains other private values, and an IPv6 address can end in an IPv4 one.
-PRIVATE_PATTERNS = [(re.compile(pattern), replacement) for pattern, replacement in (
-    (r'\w+://\S+', '<url>'),
-    (r'(?i)\barn(?::|%3A)[^\s"\',;)\]]+', '<arn>'),
-    (r'\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b', '<address>'),
-    (r'(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?:%[\w.-]+)?(?![\w:])', '<address>'),
-    (r'\bip-\d+-\d+-\d+-\d+[\w.-]*', '<host>'),
-    (r'(?<![\w.-])(?:[\w-]+\.){2,}[A-Za-z]{2,}(?::\d+)?\b', '<host>'),
-    (r'(?<![\w.-])[A-Za-z][\w.-]*:\d{2,5}\b', '<host>'),
-    (r'(?<=lookup )[^\s:<]+', '<host>'),
-    (r'(?<![\w<])(?:/[\w.@+-]+){2,}/?', '<path>'),
-    (r'\bA(?:KIA|SIA|ROA|IDA|GPA|IPA|NPA|NVA)[A-Z0-9]{12,}\b', '<access-key>'),
-    # Kafka error names can be this long but contain only capitals and underscores.
-    (r'(?<![\w+/=%-])(?![A-Z_]+(?![\w+/=%-]))[\w+/=%-]{32,}', '<token>'),
-    (r'\b\d{12}\b', '<account>'),
-)]
+# Placeholder and pattern pairs, applied in order: a URL or ARN contains other private values, and an IPv6 address
+# can end in an IPv4 one. The token pattern skips Kafka error names, which are only capitals and underscores.
+PRIVATE_PATTERNS = [(re.compile(pattern), placeholder) for placeholder, pattern in map(str.split, r'''
+<url>         \w+://\S+
+<arn>         (?i)\barn(?::|%3A)[^\s"',;)\]]+
+<address>     \b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b
+<address>     (?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?:%[\w.-]+)?(?![\w:])
+<host>        \bip-\d+-\d+-\d+-\d+[\w.-]*
+<host>        (?<![\w.-])(?:[\w-]+\.){2,}[A-Za-z]{2,}(?::\d+)?\b
+<host>        (?<![\w.-])[A-Za-z][\w.-]*:\d{2,5}\b
+<host>        (?<=lookup\s)[^\s:<]+
+<path>        (?<![\w<])(?:/[\w.@+-]+){2,}/?
+<access-key>  \bA(?:KIA|SIA|ROA|IDA|GPA|IPA|NPA|NVA)[A-Z0-9]{12,}\b
+<token>       (?<![\w+/=%-])(?![A-Z_]+(?![\w+/=%-]))[\w+/=%-]{32,}
+<account>     \b\d{12}\b
+'''.strip().splitlines())]
 
 
 def stamp():
