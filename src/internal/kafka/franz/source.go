@@ -48,6 +48,7 @@ type Source struct {
 	lastTip                            time.Time
 	err                                error
 	retrying                           bool
+	assigned                           bool
 	log                                *slog.Logger
 }
 
@@ -184,6 +185,9 @@ func (s *Source) Pause(id int32, paused bool) error {
 func (s *Source) transient(err error) bool {
 	if !errors.Is(transientFailure(err), core.ErrRecoverable) {
 		return false
+	}
+	if !s.assigned && connectionFailed(err) && !kgo.IsRetryableBrokerErr(err) {
+		return false // Joining the group for the first time: report a wrong address promptly.
 	}
 	if !s.retrying {
 		s.log.Warn("source unavailable; Kafka client will retry")

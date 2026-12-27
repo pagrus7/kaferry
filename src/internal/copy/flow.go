@@ -23,6 +23,7 @@ type flow struct {
 	peakRecords int
 	peakBytes   int64
 	lastCommit  time.Time
+	retryAt     time.Time // Earliest periodic save after a recoverable failure.
 }
 
 func (f *flow) observe(work workCounts) {
@@ -53,6 +54,9 @@ func (f *flow) full(work workCounts, limits Settings) bool {
 }
 
 func (f *flow) commitDue(now time.Time, work workCounts, partitions map[int32]*partition, limits Settings) bool {
+	if now.Before(f.retryAt) {
+		return false
+	}
 	if f.deferred != nil || now.Sub(f.lastCommit) >= time.Second {
 		return true
 	}

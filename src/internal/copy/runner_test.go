@@ -504,13 +504,13 @@ func TestRevocationCommitFailures(t *testing.T) {
 			}
 		})
 	}
-	// Outside revocation a recoverable error still fails the commit.
+	// A save that precedes an exit fails on a recoverable error.
 	r, _, _, _, _ := fixture(t)
 	r.store = &requestStore{err: MarkRecoverable(errors.New("rebalance in progress"))}
 	require.NoError(t, r.Assign([]Assignment{{Cursor: Cursor{Partition: 0, Position: 0}}}))
 	token, _ := r.tracker.Observe(Cursor{Partition: 0, Position: 0}, 1, 1)
 	r.tracker.Settle(token, true)
-	require.Error(t, r.commit([]int32{0}), "periodic commit must fail on a recoverable error")
+	require.Error(t, r.commit([]int32{0}), "final commit must fail on a recoverable error")
 }
 
 type requestStore struct {

@@ -17,11 +17,31 @@ func (r *Runner) ids() []int32 {
 	return ids
 }
 
-func (r *Runner) commit(ids []int32) error { return r.save(ids, false) }
+const saveRetryDelay = time.Second
 
-// save commits confirmed progress. When releasing revoked partitions, a
-// recoverable failure only replays work, so the partition is released anyway.
-func (r *Runner) save(ids []int32, releasing bool) error {
+// commit saves progress before the worker exits; every failure is returned.
+func (r *Runner) commit(ids []int32) error { return r.save(ids, nil) }
+
+// savePeriodically keeps copying after a recoverable failure. The unsaved work
+// still counts toward the caps, and the next attempt waits for saveRetryDelay so
+// that Poll can handle rebalances between attempts.
+func (r *Runner) savePeriodically() error {
+	unsaved := 0
+	var reason error
+	err := r.save(r.ids(), func(_ Cursor, failure error) {
+		unsaved++
+		reason = failure
+	})
+	if unsaved > 0 {
+		r.flow.retryAt = r.clock.Now().Add(saveRetryDelay)
+		r.log.Warn("progress not saved; copying continues and the save will be retried", "partitions", unsaved, "reason", reason.Error())
+	}
+	return err
+}
+
+// save commits confirmed progress. Recoverable failures go to unsaved instead of
+// being returned; a nil unsaved returns every failure.
+func (r *Runner) save(ids []int32, unsaved func(Cursor, error)) error {
 	r.flow.lastCommit = r.clock.Now()
 	cursors := r.confirmedCursors(ids)
 	if len(cursors) == 0 {
@@ -32,8 +52,11 @@ func (r *Runner) save(ids []int32, releasing bool) error {
 	defer cancel()
 	results, err := SaveProgress(ctx, r.store, cursors, r.observer)
 	if err != nil {
-		if !r.released(releasing, cursors, err) {
+		if unsaved == nil || !errors.Is(err, ErrRecoverable) {
 			return fmt.Errorf("save progress: %w", err)
+		}
+		for _, cursor := range cursors {
+			unsaved(cursor, err)
 		}
 		return nil
 	}
@@ -43,13 +66,14 @@ func (r *Runner) save(ids []int32, releasing bool) error {
 		if !present {
 			err = fmt.Errorf("missing commit result for partition %d", cursor.Partition)
 		}
-		if err != nil {
-			if !r.released(releasing, []Cursor{cursor}, err) {
-				failed = errors.Join(failed, fmt.Errorf("save progress: %w", err))
-			}
-			continue
+		switch {
+		case err == nil:
+			r.markCommitted(cursor)
+		case unsaved != nil && errors.Is(err, ErrRecoverable):
+			unsaved(cursor, err)
+		default:
+			failed = errors.Join(failed, fmt.Errorf("save progress: %w", err))
 		}
-		r.markCommitted(cursor)
 	}
 	return failed
 }
@@ -82,12 +106,6 @@ func (r *Runner) confirmedCursors(ids []int32) []Cursor {
 	return cursors
 }
 
-func (r *Runner) released(releasing bool, cursors []Cursor, err error) bool {
-	if !releasing || !errors.Is(err, ErrRecoverable) {
-		return false
-	}
-	for _, cursor := range cursors {
-		r.log.Warn("revoked partition released without saving progress; the next owner replays", "partition", cursor.Partition, "saved", r.tracker.Saved(cursor.Partition), "confirmed", cursor.Position, "reason", err.Error())
-	}
-	return true
+func (r *Runner) released(cursor Cursor, err error) {
+	r.log.Warn("revoked partition released without saving progress; the next owner replays", "partition", cursor.Partition, "saved", r.tracker.Saved(cursor.Partition), "confirmed", cursor.Position, "reason", err.Error())
 }

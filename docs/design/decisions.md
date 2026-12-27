@@ -71,7 +71,7 @@ For a bounded or capped Kafka copy, an empty assignment notification starts the 
 ### Rebalances
 
 - When Kafka revokes partitions, stop reading them, save already-confirmed progress and release them without waiting for outstanding deliveries. Discard their late outcomes; the new owner replays uncommitted records. A worker that has lost ownership does not commit.
-- Recoverable rebalance/coordinator/timeout/transport errors during revocation commit are logged and released for replay. Authorization, fencing, fatal/unknown errors, oversized metadata and missing results fail. Initial and periodic commits fail on any error.
+- Recoverable rebalance/coordinator/timeout/transport errors during revocation commit are logged and released for replay. Authorization, fencing, fatal/unknown errors, oversized metadata and missing results fail. [Other saves](#errors) have their own failure rules.
 - Rebalancing can discover added source partitions; additions after workers exit need another run. Groups cannot seed from another group's offsets.
 
 ## Identity
@@ -131,7 +131,11 @@ The initial assignment commit preserves saved timestamp and end stops and clears
 The [record-error policies](../reference.md#record-error-policies) apply while the caller can identify and reject an individual record before delivery acceptance. Once the sink accepts a write, its asynchronous failure stops the run.
 
 - Consumer polling retries classified transient connection/coordinator errors without a total deadline.
-- Required startup inspection and initial/periodic commits fail on error. Optional destination-config inspection warns. Kafka inspection and commit requests use context deadlines; the CLI shutdown budget also covers client cleanup and blocked filesystem or stdio calls.
+- A periodic commit that fails with a recoverable rebalance, coordinator, timeout or connection error does not stop the copy. The worker logs a warning, leaves that progress unsaved and tries again no sooner than one second later. An attempt can take ten seconds, during which copying waits. Unsaved work still counts toward the caps, so reading pauses when one is reached. There is no total retry limit. Any other periodic commit error stops the copy.
+- The commit for a new assignment and the last commit before exit fail on any error: at the end of a bounded copy, at a worker record cap, after a stop signal and after another failure. A bounded copy reports completion only after its end is saved.
+- Polling, periodic commits and revocation commits treat refused connections as recoverable. After a source worker's first assignment, even an empty one, the same applies to connection attempts that are reset, unreachable or closed during negotiation, and to failed DNS lookups. Before that assignment these errors stop the worker, so a wrong address or security setting is reported promptly. A broker that starts closing connections during negotiation later is treated as an outage.
+- Authentication and authorization errors reported by a broker always stop the copy.
+- Required startup inspection fails on error. Optional destination-config inspection warns. Kafka inspection and commit requests use context deadlines; the CLI shutdown budget also covers client cleanup and blocked filesystem or stdio calls.
 - Incomplete file replay rechecks every selected file; missing, changed or corrupt inputs fail. [Archive replay](archive.md#replay-and-progress).
 
 ## Files

@@ -193,7 +193,7 @@ func TestGapProbeErrorsRetryOnlyWhenRecoverable(t *testing.T) {
 		{x509.UnknownAuthorityError{}, true}, {kerr.SaslAuthenticationFailed, true}, {context.Canceled, true},
 		{&net.OpError{Op: "remote error", Err: errors.New("tls handshake failure")}, true},
 		{&net.OpError{Op: "dial", Err: context.Canceled}, true},
-		{&net.OpError{Op: "dial", Err: &net.DNSError{IsNotFound: true}}, true},
+		{&net.OpError{Op: "dial", Err: &net.DNSError{IsNotFound: true}}, false},
 		{&net.OpError{Op: "dial", Err: syscall.EACCES}, true},
 		{kerr.UnknownTopicOrPartition, true}, {errors.New("corrupt batch"), true},
 	} {

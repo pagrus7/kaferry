@@ -43,7 +43,7 @@ func TestHarnessBrokerExitWitnessRetainsUnsupportedAndIntentionalExitsBeforeAsse
 	}
 	t.Run("scoped driver intent", func(t *testing.T) {
 		// Given an accepted current-lifetime exit 1 inside its recorded fault.
-		process := brokerLogChild(t, "save progress: transport unavailable")
+		process := brokerLogChild(t, "poll source: transport unavailable")
 		s := brokerFaultChildCopy(t, process)
 		require.NoError(t, process.stdin.Close())
 		require.Error(t, process.wait())
@@ -57,6 +57,16 @@ func TestHarnessBrokerExitWitnessRetainsUnsupportedAndIntentionalExitsBeforeAsse
 		err = restartBrokerWorker(process, true, func() { restarts++ }, proof)
 		require.Error(t, err)
 		require.Zero(t, restarts)
+	})
+	t.Run("failed save alone", func(t *testing.T) {
+		// Given a worker that exits in the fault window with only a failed save.
+		process := brokerLogChild(t, "save progress: transport unavailable")
+		s := brokerFaultChildCopy(t, process)
+		require.NoError(t, process.stdin.Close())
+		require.Error(t, process.wait())
+		// Then the fault does not explain it: the copy should have retried the save.
+		_, err := completedBrokerFailure(process, true, s.failureProof(process))
+		require.ErrorContains(t, err, "unexplained CLI failure")
 	})
 	for _, intentional := range []bool{false, true} {
 		t.Run(fmt.Sprint(intentional), func(t *testing.T) {

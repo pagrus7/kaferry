@@ -13,10 +13,14 @@ import (
 )
 
 func TestHarnessOwnershipCoordinatorRestartRequiresRecordedScope(t *testing.T) {
-	for _, route := range []int{1, 2} {
-		t.Run(fmt.Sprint(route), func(t *testing.T) {
+	for _, tc := range []struct {
+		route int
+		label string
+	}{{1, "poll source"}, {2, "poll source"}, {2, "save progress"}} {
+		route := tc.route
+		t.Run(fmt.Sprint(route, tc.label), func(t *testing.T) {
 			// Given an actual selected worker and the recorded coordinator kill.
-			process := brokerLogChild(t, brokerWorkSummary+"save progress: transport diagnostic changed")
+			process := brokerLogChild(t, brokerWorkSummary+tc.label+": transport diagnostic changed")
 			copy := brokerFaultChildCopy(t, process)
 			copy.active = nil
 			started := copy.identities[0].Started
@@ -41,10 +45,10 @@ func TestHarnessOwnershipCoordinatorRestartRequiresRecordedScope(t *testing.T) {
 			require.Error(t, process.wait())
 			exit, err := copy.retainExit(process)
 			require.NoError(t, err)
-			// When its own operation label reports the failure, then either
-			// route can restart with only its recorded hold/resume intentions.
+			// When polling reports the failure, then either route can restart with
+			// only its recorded hold/resume intentions. A failed save alone cannot.
 			_, known := s.coordinatorFailure(worker, exit.Witness, process.logs())
-			require.True(t, known)
+			require.Equal(t, tc.label == "poll source", known)
 			intents := exit.Witness.DriverIntent
 			exit.Witness.DriverIntent = append(append([]cliSignalIntent(nil), intents...), cliSignalIntent{At: atKill, Signal: "interrupt", Reason: "driver stop"})
 			_, known = s.coordinatorFailure(worker, exit.Witness, process.logs())

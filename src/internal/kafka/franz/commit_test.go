@@ -14,6 +14,7 @@ import (
 	"github.com/pagrus7/kaferry/src/internal/kafka/commitmeta"
 	"github.com/stretchr/testify/require"
 	"github.com/twmb/franz-go/pkg/kerr"
+	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/kmsg"
 )
 
@@ -68,6 +69,11 @@ func TestCommitterClassifiesUnreachableCoordinatorAndSecurityFailures(t *testing
 		retry   bool
 	}{
 		{fmt.Errorf("unable to dial: %w", &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}), true},
+		{fmt.Errorf("unable to dial: %w", &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNRESET)}), true},
+		{fmt.Errorf("unable to dial: %w", &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.EHOSTUNREACH)}), true},
+		{fmt.Errorf("unable to dial: %w", &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ENETUNREACH)}), true},
+		{fmt.Errorf("unable to dial: %w", &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "broker", IsNotFound: true}}), true},
+		{&kgo.ErrFirstReadEOF{}, true},
 		{kerr.GroupAuthorizationFailed, false}, {kerr.SaslAuthenticationFailed, false},
 		{&net.OpError{Op: "dial", Err: context.Canceled}, false},
 	} {
@@ -77,7 +83,8 @@ func TestCommitterClassifiesUnreachableCoordinatorAndSecurityFailures(t *testing
 			c := &Committer{codec: commitmeta.NewCodec(), client: client, topic: "input", metadata: map[int32]kafka.Progress{0: {Fingerprint: "fp", TopicID: "id"}}}
 			// When saving confirmed progress.
 			results, err := c.Save(t.Context(), []core.Cursor{{Partition: 0, Position: 2}})
-			// Then only the unavailable coordinator is recoverable; nothing is confirmed.
+			// Then only the unavailable coordinator is recoverable, for reads as well; nothing is confirmed.
+			require.Equal(t, scenario.retry, errors.Is(transientFailure(scenario.failure), core.ErrRecoverable), "read failure classification")
 			require.ErrorIs(t, err, scenario.failure)
 			require.Equal(t, scenario.retry, errors.Is(err, core.ErrRecoverable), "commit failure classification")
 			require.Empty(t, results)
