@@ -290,6 +290,41 @@ func TestAWSIAMRenewsExpiringSDKCredentials(t *testing.T) {
 	require.Equal(t, int32(2), requests.Load(), "credential requests: one initial and one renewal")
 }
 
+func TestAWSIAMRenewsProcessCredentialsBeforeTheyExpire(t *testing.T) {
+	// Given a credential_process helper whose first credentials last four minutes and whose second run fails.
+	directory := t.TempDir()
+	for run, lifetime := range map[int]time.Duration{1: 4 * time.Minute, 3: time.Hour} {
+		response, err := json.Marshal(map[string]any{
+			"Version": 1, "AccessKeyId": fmt.Sprintf("key-%d", run), "SecretAccessKey": "private-key",
+			"SessionToken": "private-token", "Expiration": time.Now().Add(lifetime).UTC().Format(time.RFC3339),
+		})
+		require.NoError(t, err)
+		writeFixture(t, directory, fmt.Sprintf("response-%d", run), response)
+	}
+	runs := filepath.Join(directory, "runs")
+	helper := writeFixture(t, directory, "helper.sh", []byte(`cd "$(dirname "$0")" && echo run >> runs && cat "response-$(($(wc -l < runs)))"`))
+	profile := writeFixture(t, directory, "config", []byte("[profile helper]\ncredential_process = sh '"+helper+"'\n"))
+	for _, name := range []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_WEB_IDENTITY_TOKEN_FILE"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("AWS_PROFILE", "helper")
+	t.Setenv("AWS_CONFIG_FILE", profile)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(directory, "absent"))
+	mechanism := configuredMechanism(t, map[string]string{"sasl.mechanism": "AWS_MSK_IAM"})
+	// When brokers authenticate while the first credentials are still valid, then keep them after the failed run
+	// and use the replacement from the next run without running the helper again.
+	for index, key := range []string{"key-1/", "key-1/", "key-3/", "key-3/"} {
+		_, first, err := mechanism.Authenticate(t.Context(), "b-1.fixture.kafka.us-east-1.amazonaws.com:9098")
+		require.NoError(t, err)
+		var signed map[string]string
+		require.NoError(t, json.Unmarshal(first, &signed))
+		require.Contains(t, signed["x-amz-credential"], key, "authentication %d", index+1)
+	}
+	recorded, err := os.ReadFile(runs)
+	require.NoError(t, err)
+	require.Equal(t, "run\nrun\nrun\n", string(recorded))
+}
+
 func TestAWSIAMConfigurationErrorsStayRedacted(t *testing.T) {
 	// Given an explicitly selected private profile absent from otherwise valid shared configuration.
 	path := writeFixture(t, t.TempDir(), "private-config", []byte("[default]\nregion = us-east-1\n"))
