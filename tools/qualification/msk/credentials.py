@@ -13,6 +13,8 @@ import subprocess
 import sys
 
 IAM_PORT = 9098
+# Kaferry asks for new credentials five minutes before expiry.
+REFRESH_WINDOW = timedelta(minutes=6)
 
 
 def process_identity(pid):
@@ -40,7 +42,7 @@ def credential_process(directory, role, run, no_refresh=False):
         session = json.loads(cache.read() or 'null')
         instant = datetime.now(timezone.utc)
         if not session or (not no_refresh and
-                           datetime.fromisoformat(session['credentials']['Expiration']) <= instant + timedelta(seconds=15)):
+                           datetime.fromisoformat(session['credentials']['Expiration']) <= instant + REFRESH_WINDOW):
             client = boto3.client('sts', region_name='us-east-1', config=Config(
                 connect_timeout=3, read_timeout=4, retries={'total_max_attempts': 1}))
             generation = session['generation'] + 1 if session else 1
