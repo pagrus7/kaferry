@@ -281,24 +281,58 @@ func TestAWSIAMRenewsExpiringSDKCredentials(t *testing.T) {
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 	mechanism := configuredMechanism(t, map[string]string{"sasl.mechanism": "AWS_MSK_IAM"})
 	// When brokers authenticate repeatedly, then renew the expiring credentials once and reuse the replacement.
-	for index, key := range []string{"key-1/", "key-2/", "key-2/"} {
-		_, first, err := mechanism.Authenticate(t.Context(), "b-1.fixture.kafka.us-east-1.amazonaws.com:9098")
-		require.NoError(t, err)
-		var signed map[string]string
-		require.NoError(t, json.Unmarshal(first, &signed))
-		require.Contains(t, signed["x-amz-credential"], key, "authentication %d", index+1)
+	for _, key := range []string{"key-1/", "key-2/", "key-2/"} {
+		requireSigningKey(t.Context(), t, mechanism, key)
 	}
 	require.Equal(t, int32(2), requests.Load(), "credential requests: one initial and one renewal")
 }
 
+// processCredentials selects a profile whose helper records each run. Its first
+// credentials last for the given time and its second run starts with a command.
+func processCredentials(t *testing.T, first time.Duration, secondRun string) string {
+	t.Helper()
+	directory := t.TempDir()
+	for run, lifetime := range []time.Duration{first, time.Hour, time.Hour} {
+		response, err := json.Marshal(map[string]any{
+			"Version": 1, "AccessKeyId": fmt.Sprintf("key-%d", run+1), "SecretAccessKey": "private-key",
+			"SessionToken": "private-token", "Expiration": time.Now().Add(lifetime).UTC().Format(time.RFC3339),
+		})
+		require.NoError(t, err)
+		writeFixture(t, directory, fmt.Sprintf("response-%d", run+1), response)
+	}
+	helper := writeFixture(t, directory, "helper.sh", []byte(`cd "$(dirname "$0")" && echo run >> runs
+run=$(($(wc -l < runs)))
+if test $run = 2; then `+secondRun+`; fi
+cat response-$run`))
+	t.Setenv("AWS_PROFILE", "helper")
+	t.Setenv("AWS_CONFIG_FILE", writeFixture(t, directory, "config", []byte("[profile helper]\ncredential_process = sh '"+helper+"'\n")))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(directory, "absent"))
+	for _, name := range []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_WEB_IDENTITY_TOKEN_FILE"} {
+		t.Setenv(name, "")
+	}
+	return directory
+}
+
+// requireSigningKey authenticates a broker; an empty key means it must fail.
+func requireSigningKey(ctx context.Context, t *testing.T, mechanism sasl.Mechanism, key string) {
+	t.Helper()
+	_, first, err := mechanism.Authenticate(ctx, "b-1.fixture.kafka.us-east-1.amazonaws.com:9098")
+	if key == "" {
+		require.EqualError(t, err, "kafka AWS_MSK_IAM authentication failed")
+		return
+	}
+	require.NoError(t, err)
+	var signed map[string]string
+	require.NoError(t, json.Unmarshal(first, &signed))
+	require.Contains(t, signed["x-amz-credential"], key)
+}
+
 func TestAWSIAMRenewsProcessCredentialsBeforeTheyExpire(t *testing.T) {
-	// Given a credential_process helper whose first credentials last four minutes.
 	for _, tc := range []struct {
-		name, secondRun string
-		first           time.Duration
-		beforeRetry     string // Key used while the second run fails or is unfinished; empty means rejected.
-		afterRetry      string
-		runs            int
+		name, secondRun         string
+		first                   time.Duration
+		beforeRetry, afterRetry string
+		runs                    int
 	}{
 		{"helper succeeds", "true", 4 * time.Minute, "key-2/", "key-2/", 2},
 		{"helper fails", "exit 1", 4 * time.Minute, "key-1/", "key-3/", 3},
@@ -306,55 +340,30 @@ func TestAWSIAMRenewsProcessCredentialsBeforeTheyExpire(t *testing.T) {
 		{"helper fails after expiry", "exit 1", -time.Minute, "", "key-3/", 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			directory := t.TempDir()
-			for run, lifetime := range []time.Duration{tc.first, time.Hour, time.Hour} {
-				response, err := json.Marshal(map[string]any{
-					"Version": 1, "AccessKeyId": fmt.Sprintf("key-%d", run+1), "SecretAccessKey": "private-key",
-					"SessionToken": "private-token", "Expiration": time.Now().Add(lifetime).UTC().Format(time.RFC3339),
-				})
-				require.NoError(t, err)
-				writeFixture(t, directory, fmt.Sprintf("response-%d", run+1), response)
-			}
-			helper := writeFixture(t, directory, "helper.sh", []byte(`cd "$(dirname "$0")" && echo run >> runs
-run=$(($(wc -l < runs)))
-if test $run = 2; then `+tc.secondRun+`; fi
-cat response-$run`))
-			t.Setenv("AWS_PROFILE", "helper")
-			t.Setenv("AWS_CONFIG_FILE", writeFixture(t, directory, "config", []byte("[profile helper]\ncredential_process = sh '"+helper+"'\n")))
-			t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(directory, "absent"))
-			for _, name := range []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_WEB_IDENTITY_TOKEN_FILE"} {
-				t.Setenv(name, "")
-			}
+			// Given a credential_process helper that returned credentials near or past expiry.
+			directory := processCredentials(t, tc.first, tc.secondRun)
 			provider := &awsCredentials{}
 			mechanism := awsMechanism(provider)
-			requireKey := func(ctx context.Context, key string) {
-				t.Helper()
-				_, first, err := mechanism.Authenticate(ctx, "b-1.fixture.kafka.us-east-1.amazonaws.com:9098")
-				if key == "" {
-					require.EqualError(t, err, "kafka AWS_MSK_IAM authentication failed")
-					return
-				}
-				require.NoError(t, err)
-				var signed map[string]string
-				require.NoError(t, json.Unmarshal(first, &signed))
-				require.Contains(t, signed["x-amz-credential"], key)
-			}
-			requireKey(t.Context(), "key-1/")
-			// When a broker authenticates near expiry, then use the replacement, or keep valid credentials
-			// without waiting for a slow helper or running a failed one again at once.
+			requireSigningKey(t.Context(), t, mechanism, "key-1/")
+			// When a broker authenticates, then use the replacement or keep valid credentials without waiting for a slow helper.
 			hurried, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
-			requireKey(hurried, tc.beforeRetry)
+			requireSigningKey(hurried, t, mechanism, tc.beforeRetry)
 			if tc.beforeRetry != "" {
-				requireKey(t.Context(), tc.beforeRetry)
+				// Then a second broker does not run a failed helper again at once.
+				requireSigningKey(t.Context(), t, mechanism, tc.beforeRetry)
 			}
-			// When the retry delay has passed, then use the slow run's result or run a failed helper again.
+			// When a slow run has finished and the retry delay has passed, then use its result or run a failed helper again.
 			writeFixture(t, directory, "release", nil)
+			if tc.runs == 2 {
+				_, err := provider.provider.Retrieve(t.Context()) // Wait until the SDK has stored that run's result.
+				require.NoError(t, err)
+			}
 			if !provider.retryAt.IsZero() {
 				provider.retryAt = time.Now()
 			}
-			requireKey(t.Context(), tc.afterRetry)
-			requireKey(t.Context(), tc.afterRetry)
+			requireSigningKey(t.Context(), t, mechanism, tc.afterRetry)
+			requireSigningKey(t.Context(), t, mechanism, tc.afterRetry)
 			recorded, err := os.ReadFile(filepath.Join(directory, "runs"))
 			require.NoError(t, err)
 			require.Equal(t, strings.Repeat("run\n", tc.runs), string(recorded))
