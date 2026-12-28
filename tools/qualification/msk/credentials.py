@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 IAM_PORT = 9098
-# Kaferry asks for new credentials five minutes before expiry.
+# Copiers that renew in the last five minutes before expiry get new credentials on their first request.
 REFRESH_WINDOW = timedelta(minutes=6)
 
 
