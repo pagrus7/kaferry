@@ -113,20 +113,46 @@ func defaultAWSMechanism() sasl.Mechanism { return awsMechanism(&awsCredentials{
 // least six seconds before it ends.
 const awsRefreshWindow = 5 * time.Minute
 
-// Early renewal must not hold up brokers for long while credentials are valid.
-const (
-	awsRenewalWait  = 5 * time.Second
-	awsRenewalDelay = 10 * time.Second
-)
+// awsRenewalWait limits how long a stuck credential helper can hold up a broker
+// connection while the current credentials are still valid.
+const awsRenewalWait = 5 * time.Second
 
 type awsCredentials struct {
 	mu       sync.Mutex
 	provider aws.CredentialsProvider
 	current  aws.Credentials
-	retryAt  time.Time // Set after an early renewal fails or outlasts its wait.
 }
 
 func (c *awsCredentials) Retrieve(ctx context.Context) (aws.Credentials, error) {
+	provider, current, err := c.load(ctx)
+	if err != nil {
+		return aws.Credentials{}, err
+	}
+	// The SDK renews credential_process credentials only once they expire. It
+	// renews those of other renewable providers early.
+	cache, ok := provider.(*aws.CredentialsCache)
+	early := ok && cache.IsCredentialsProvider(&processcreds.Provider{}) && current.CanExpire &&
+		!current.Expired() && time.Until(current.Expires) < awsRefreshWindow
+	if early {
+		cache.Invalidate()
+		limited, cancel := context.WithTimeout(ctx, awsRenewalWait)
+		defer cancel()
+		ctx = limited
+	}
+	credentials, err := provider.Retrieve(ctx)
+	if err != nil {
+		if early {
+			return current, nil
+		}
+		return aws.Credentials{}, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.current = credentials
+	return credentials, nil
+}
+
+func (c *awsCredentials) load(ctx context.Context) (aws.CredentialsProvider, aws.Credentials, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.provider == nil {
@@ -134,43 +160,11 @@ func (c *awsCredentials) Retrieve(ctx context.Context) (aws.Credentials, error) 
 		// cancellation context. Keep its cache so temporary credentials renew.
 		cfg, err := awsconfig.LoadDefaultConfig(ctx)
 		if err != nil {
-			return aws.Credentials{}, err
+			return nil, aws.Credentials{}, err
 		}
 		c.provider = cfg.Credentials
 	}
-	// The SDK renews credential_process credentials only once they expire. It
-	// renews those of other providers early.
-	cache, ok := c.provider.(*aws.CredentialsCache)
-	if ok && cache.IsCredentialsProvider(&processcreds.Provider{}) && c.current.CanExpire && !c.current.Expired() {
-		if time.Until(c.current.Expires) < awsRefreshWindow {
-			c.renewEarly(ctx, cache)
-		}
-		return c.current, nil
-	}
-	credentials, err := c.provider.Retrieve(ctx)
-	if err != nil {
-		return aws.Credentials{}, err
-	}
-	c.current, c.retryAt = credentials, time.Time{}
-	return credentials, nil
-}
-
-// renewEarly replaces the current credentials, or leaves them in use on failure.
-func (c *awsCredentials) renewEarly(ctx context.Context, cache *aws.CredentialsCache) {
-	if time.Now().Before(c.retryAt) {
-		return
-	}
-	if c.retryAt.IsZero() {
-		cache.Invalidate() // A retry instead takes the result of a slow earlier run.
-	}
-	ctx, cancel := context.WithTimeout(ctx, awsRenewalWait)
-	defer cancel()
-	credentials, err := cache.Retrieve(ctx)
-	if err != nil {
-		c.retryAt = time.Now().Add(awsRenewalDelay)
-		return
-	}
-	c.current, c.retryAt = credentials, time.Time{}
+	return c.provider, c.current, nil
 }
 
 func (s kerberosSettings) mechanism() (sasl.Mechanism, error) {

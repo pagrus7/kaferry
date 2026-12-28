@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -329,46 +328,50 @@ func requireSigningKey(t *testing.T, mechanism sasl.Mechanism, key string) {
 
 func TestAWSIAMRenewsProcessCredentialsBeforeTheyExpire(t *testing.T) {
 	for _, tc := range []struct {
-		name, secondRun         string
-		first                   time.Duration
-		beforeRetry, afterRetry string
-		runs                    int
+		name, secondRun string
+		first           time.Duration
+		keys            []string
 	}{
-		{"helper succeeds", "true", 4 * time.Minute, "key-2/", "key-2/", 2},
-		{"helper fails", "exit 1", 4 * time.Minute, "key-1/", "key-3/", 3},
-		{"helper is slow", "until test -e release; do sleep 0.01; done", 4 * time.Minute, "key-1/", "key-2/", 2},
-		{"helper fails after expiry", "exit 1", -time.Minute, "", "key-3/", 3},
+		{"helper succeeds", "true", 4 * time.Minute, []string{"key-1/", "key-2/", "key-2/"}},
+		{"helper fails once", "exit 1", 4 * time.Minute, []string{"key-1/", "key-1/", "key-3/", "key-3/"}},
+		{"helper fails after expiry", "exit 1", -time.Minute, []string{"key-1/", "", "key-3/"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// Given a credential_process helper that returned credentials near or past expiry.
-			directory := processCredentials(t, tc.first, tc.secondRun)
-			provider := &awsCredentials{}
-			mechanism := awsMechanism(provider)
-			requireSigningKey(t, mechanism, "key-1/")
-			// When a broker authenticates, then use the replacement or keep valid credentials without waiting for a slow helper.
-			started := time.Now()
-			requireSigningKey(t, mechanism, tc.beforeRetry)
-			require.Less(t, time.Since(started), 4*awsRenewalWait)
-			if tc.beforeRetry != "" {
-				// Then a second broker does not run a failed helper again at once.
-				requireSigningKey(t, mechanism, tc.beforeRetry)
+			// Given a credential_process helper whose first credentials are near or past expiry.
+			processCredentials(t, tc.first, tc.secondRun)
+			mechanism := defaultAWSMechanism()
+			// When brokers authenticate, then renew early, reuse the replacement and keep old credentials only while valid.
+			for _, key := range tc.keys {
+				requireSigningKey(t, mechanism, key)
 			}
-			// When a slow run has finished and the retry delay has passed, then use its result or run a failed helper again.
-			writeFixture(t, directory, "release", nil)
-			if tc.runs == 2 {
-				_, err := provider.provider.Retrieve(t.Context()) // Wait until the SDK has stored that run's result.
-				require.NoError(t, err)
-			}
-			if !provider.retryAt.IsZero() {
-				provider.retryAt = time.Now()
-			}
-			requireSigningKey(t, mechanism, tc.afterRetry)
-			requireSigningKey(t, mechanism, tc.afterRetry)
-			recorded, err := os.ReadFile(filepath.Join(directory, "runs"))
-			require.NoError(t, err)
-			require.Equal(t, strings.Repeat("run\n", tc.runs), string(recorded))
 		})
 	}
+}
+
+func TestAWSIAMStuckHelperDoesNotHoldUpValidCredentials(t *testing.T) {
+	// Given valid credentials near expiry and a credential_process helper that no longer returns.
+	directory := processCredentials(t, 4*time.Minute, "until test -e release; do sleep 0.01; done")
+	provider := &awsCredentials{}
+	mechanism := awsMechanism(provider)
+	requireSigningKey(t, mechanism, "key-1/")
+	// When many broker connections authenticate at once, then each uses the valid credentials after one short wait.
+	const connections = 8
+	started, results := time.Now(), make(chan string, connections)
+	for range connections {
+		go func() {
+			_, first, err := mechanism.Authenticate(t.Context(), "b-1.fixture.kafka.us-east-1.amazonaws.com:9098")
+			results <- fmt.Sprint(string(first), err)
+		}()
+	}
+	for range connections {
+		result := <-results
+		require.Contains(t, result, "key-1/")
+		require.Contains(t, result, "<nil>")
+	}
+	require.Less(t, time.Since(started), 3*awsRenewalWait)
+	writeFixture(t, directory, "release", nil)
+	_, err := provider.provider.Retrieve(t.Context()) // Let the helper finish before its directory is removed.
+	require.NoError(t, err)
 }
 
 func TestAWSIAMConfigurationErrorsStayRedacted(t *testing.T) {
