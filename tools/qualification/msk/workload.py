@@ -23,7 +23,7 @@ import uuid
 from tools.qualification.broker_probe import (
     client_properties, read_topic, records, sql_string, wait_topic_ready,
 )
-from .copier import Copier, stamp
+from .copier import Copier, credential_events, stamp
 from .credentials import kafka_sockets, process_identity, reset_connections
 from .oracle import (
     PARTITIONS, CheckFailure, Inconclusive, affected, check_smoke, destination_write_denied,
@@ -388,7 +388,7 @@ class Lab:
         for connection in self.connections:
             private.extend(broker.rsplit(':', 1)[0] for broker in connection['bootstrap.servers'].split(','))
         process = self.copiers[name] = Copier([str(args.binary), 'run', '-c', str(conf), '-f', str(query)],
-                                              log_path, env, private, self.save)
+                                              log_path, credentials, env, private, self.save)
         Thread(target=process.save_receipt, daemon=True).start()
         try:
             yield process, log_path
@@ -618,11 +618,7 @@ class Exposure:
         return 'ends' in sample and None not in sample['ends']
 
     def credentials(self):
-        path = self.lab.private / (self.name + '-credentials') / 'credential-events.jsonl'
-        if not path.exists():
-            return []
-        # The subprocess may still be writing the last line.
-        events = [json.loads(line) for line in path.read_text().splitlines(keepends=True) if line.endswith('\n')]
+        events = credential_events(self.lab.private / (self.name + '-credentials'))
         return [row for row in events if all(row[key] == value for key, value in self.process_id.items())]
 
     def delivered_since(self, cutoff):

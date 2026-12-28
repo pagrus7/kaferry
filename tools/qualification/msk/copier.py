@@ -79,9 +79,17 @@ def summarize_log(text, private):
                 last_lines=[clean(entry) for entry in entries[-KEEP_LINES:]])
 
 
+def credential_events(directory):
+    path = directory / 'credential-events.jsonl'
+    if not path.exists():
+        return []
+    # The credential helper may still be writing the last line.
+    return [json.loads(line) for line in path.read_text().splitlines(keepends=True) if line.endswith('\n')]
+
+
 class Copier(subprocess.Popen):
-    def __init__(self, command, log_path, env, private, save):
-        self.log_path, self.private, self.save = log_path, private, save
+    def __init__(self, command, log_path, credentials, env, private, save):
+        self.log_path, self.credentials, self.private, self.save = log_path, credentials, private, save
         self.launched_at, self.exited_at, self.exit_code = stamp(), None, None
         self.harness_signals = []
         self.gone = Event()
@@ -117,6 +125,11 @@ class Copier(subprocess.Popen):
             log = summarize_log(self.log_path.read_text(errors='replace'), self.private)
         except Exception as error:
             log = dict(log_unavailable=type(error).__name__)
+        try:
+            events = [{key: event[key] for key in ('generation', 'issued_at', 'expires_at', 'returned_at')}
+                      for event in credential_events(self.credentials)]
+        except Exception as error:
+            events = dict(unavailable=type(error).__name__)
         return dict(launched_at=self.launched_at, recorded_at=stamp(), running=self.exited_at is None,
                     exited_at=self.exited_at, exit_code=self.exit_code,
-                    harness_signals=list(self.harness_signals), **log)
+                    harness_signals=list(self.harness_signals), credential_events=events, **log)
