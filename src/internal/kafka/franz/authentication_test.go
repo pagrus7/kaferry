@@ -282,7 +282,7 @@ func TestAWSIAMRenewsExpiringSDKCredentials(t *testing.T) {
 	mechanism := configuredMechanism(t, map[string]string{"sasl.mechanism": "AWS_MSK_IAM"})
 	// When brokers authenticate repeatedly, then renew the expiring credentials once and reuse the replacement.
 	for _, key := range []string{"key-1/", "key-2/", "key-2/"} {
-		requireSigningKey(t.Context(), t, mechanism, key)
+		requireSigningKey(t, mechanism, key)
 	}
 	require.Equal(t, int32(2), requests.Load(), "credential requests: one initial and one renewal")
 }
@@ -314,9 +314,9 @@ cat response-$run`))
 }
 
 // requireSigningKey authenticates a broker; an empty key means it must fail.
-func requireSigningKey(ctx context.Context, t *testing.T, mechanism sasl.Mechanism, key string) {
+func requireSigningKey(t *testing.T, mechanism sasl.Mechanism, key string) {
 	t.Helper()
-	_, first, err := mechanism.Authenticate(ctx, "b-1.fixture.kafka.us-east-1.amazonaws.com:9098")
+	_, first, err := mechanism.Authenticate(t.Context(), "b-1.fixture.kafka.us-east-1.amazonaws.com:9098")
 	if key == "" {
 		require.EqualError(t, err, "kafka AWS_MSK_IAM authentication failed")
 		return
@@ -344,14 +344,14 @@ func TestAWSIAMRenewsProcessCredentialsBeforeTheyExpire(t *testing.T) {
 			directory := processCredentials(t, tc.first, tc.secondRun)
 			provider := &awsCredentials{}
 			mechanism := awsMechanism(provider)
-			requireSigningKey(t.Context(), t, mechanism, "key-1/")
+			requireSigningKey(t, mechanism, "key-1/")
 			// When a broker authenticates, then use the replacement or keep valid credentials without waiting for a slow helper.
-			hurried, cancel := context.WithTimeout(t.Context(), time.Second)
-			defer cancel()
-			requireSigningKey(hurried, t, mechanism, tc.beforeRetry)
+			started := time.Now()
+			requireSigningKey(t, mechanism, tc.beforeRetry)
+			require.Less(t, time.Since(started), 4*awsRenewalWait)
 			if tc.beforeRetry != "" {
 				// Then a second broker does not run a failed helper again at once.
-				requireSigningKey(t.Context(), t, mechanism, tc.beforeRetry)
+				requireSigningKey(t, mechanism, tc.beforeRetry)
 			}
 			// When a slow run has finished and the retry delay has passed, then use its result or run a failed helper again.
 			writeFixture(t, directory, "release", nil)
@@ -362,8 +362,8 @@ func TestAWSIAMRenewsProcessCredentialsBeforeTheyExpire(t *testing.T) {
 			if !provider.retryAt.IsZero() {
 				provider.retryAt = time.Now()
 			}
-			requireSigningKey(t.Context(), t, mechanism, tc.afterRetry)
-			requireSigningKey(t.Context(), t, mechanism, tc.afterRetry)
+			requireSigningKey(t, mechanism, tc.afterRetry)
+			requireSigningKey(t, mechanism, tc.afterRetry)
 			recorded, err := os.ReadFile(filepath.Join(directory, "runs"))
 			require.NoError(t, err)
 			require.Equal(t, strings.Repeat("run\n", tc.runs), string(recorded))
