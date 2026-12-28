@@ -1,4 +1,4 @@
-"""Copier process whose exit and sanitized log are kept in the shareable receipt."""
+"""Copier process whose exit, sanitized log and credential times are kept in the shareable receipt."""
 
 from collections import Counter
 from datetime import datetime, timezone
