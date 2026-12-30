@@ -13,6 +13,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials/processcreds"
 	krbclient "github.com/jcmturner/gokrb5/v8/client"
 	krbconfig "github.com/jcmturner/gokrb5/v8/config"
 	"github.com/jcmturner/gokrb5/v8/keytab"
@@ -104,23 +105,66 @@ func awsMechanism(provider aws.CredentialsProvider) sasl.Mechanism {
 	})}
 }
 
-func defaultAWSMechanism() sasl.Mechanism {
-	var mu sync.Mutex
-	var provider aws.CredentialsProvider
-	return awsMechanism(aws.CredentialsProviderFunc(func(ctx context.Context) (aws.Credentials, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if provider == nil {
-			// Discover the SDK credential chain on first authentication, using its
-			// cancellation context. Keep its cache so temporary credentials renew.
-			cfg, err := awsconfig.LoadDefaultConfig(ctx)
-			if err != nil {
-				return aws.Credentials{}, err
-			}
-			provider = cfg.Credentials
+func defaultAWSMechanism() sasl.Mechanism { return awsMechanism(&awsCredentials{}) }
+
+// awsRefreshWindow keeps broker sessions clear of credential expiry. The Kafka
+// client reauthenticates when 2-5% of a session remains. If the session lasts as
+// long as its credentials, one that starts with five minutes left is renewed at
+// least six seconds before it ends.
+const awsRefreshWindow = 5 * time.Minute
+
+// awsRenewalWait limits how long a stuck credential helper can hold up a broker
+// connection while the current credentials are still valid.
+const awsRenewalWait = 5 * time.Second
+
+type awsCredentials struct {
+	mu       sync.Mutex
+	provider aws.CredentialsProvider
+	current  aws.Credentials
+}
+
+func (c *awsCredentials) Retrieve(ctx context.Context) (aws.Credentials, error) {
+	provider, current, err := c.load(ctx)
+	if err != nil {
+		return aws.Credentials{}, err
+	}
+	// The SDK renews credential_process credentials only once they expire. It
+	// renews those of other renewable providers early.
+	cache, ok := provider.(*aws.CredentialsCache)
+	early := ok && cache.IsCredentialsProvider(&processcreds.Provider{}) && current.CanExpire &&
+		!current.Expired() && time.Until(current.Expires) < awsRefreshWindow
+	if early {
+		cache.Invalidate()
+		limited, cancel := context.WithTimeout(ctx, awsRenewalWait)
+		defer cancel()
+		ctx = limited
+	}
+	credentials, err := provider.Retrieve(ctx)
+	if err != nil {
+		if early {
+			return current, nil
 		}
-		return provider.Retrieve(ctx)
-	}))
+		return aws.Credentials{}, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.current = credentials
+	return credentials, nil
+}
+
+func (c *awsCredentials) load(ctx context.Context) (aws.CredentialsProvider, aws.Credentials, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.provider == nil {
+		// Discover the SDK credential chain on first authentication, using its
+		// cancellation context. Keep its cache so temporary credentials renew.
+		cfg, err := awsconfig.LoadDefaultConfig(ctx)
+		if err != nil {
+			return nil, aws.Credentials{}, err
+		}
+		c.provider = cfg.Credentials
+	}
+	return c.provider, c.current, nil
 }
 
 func (s kerberosSettings) mechanism() (sasl.Mechanism, error) {
