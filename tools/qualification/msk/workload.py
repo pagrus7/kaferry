@@ -868,7 +868,7 @@ class Reboot:
 
     def record_coordinators(self, result):
         # Lookups finish in the background so they cannot delay the reboot or its observations.
-        # Look up only while every broker is up. A lookup that times out can later abort this process:
+        # Look up only before requesting the reboot. A lookup that times out can later abort this process:
         # https://github.com/confluentinc/librdkafka/issues/4605
         def finish(stream, record, future):
             try:

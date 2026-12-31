@@ -5,12 +5,13 @@ from pathlib import Path
 import sys
 
 from .copier import sanitize, stamp
+from .sandbox import REGION
 
 KEEP_BEFORE, KEEP_AFTER = 20, 40
 
 
 def final_output(text, private):
-    # Report source files relative to the checkout. Other paths become placeholders.
+    # Report harness source files relative to tools/qualification. Other paths become placeholders.
     lines = text.replace(f'{Path.cwd()}/tools/qualification/', '').splitlines()
     # The cause is printed before this line and the stack of every thread after it.
     fatal = next((number for number, line in enumerate(lines) if line.startswith('Fatal Python error')), None)
@@ -34,7 +35,7 @@ def main():
     report = explain(Path(receipt), Path(log), private, int(exit_code))
     if report is not None:
         import boto3
-        boto3.client('s3', region_name='us-east-1').put_object(
+        boto3.client('s3', region_name=REGION).put_object(
             Bucket=bucket, Key=run_id + '/runner.json', Body=json.dumps(report).encode() + b'\n',
             ContentType='application/json', ExpectedBucketOwner=account)
 

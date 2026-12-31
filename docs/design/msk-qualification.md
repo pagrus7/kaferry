@@ -52,7 +52,7 @@ The controller reserves the run ID in S3 and confirms the expiry schedule before
 
 ## Read the evidence
 
-Collect the S3 receipts `plan.json`, `runner.json` and `controller.json` (which includes cleanup when available). A bootstrap failure can leave the runner receipt absent. Collection saves available receipts and exits 1 if the plan or runner receipt is missing. Retain failed and inconclusive attempts. Before sharing the receipts, read the copier log entries in `runner.json`: private values are replaced there using known values and patterns, which can miss one. Private configs, full CLI logs and cached credentials stay on the encrypted runner volume, which is deleted with the runner.
+Collect the S3 receipts `plan.json`, `runner.json` and `controller.json` (which includes cleanup when available). A bootstrap failure can leave the runner receipt absent. Collection saves available receipts and exits 1 if the plan or runner receipt is missing. Retain failed and inconclusive attempts. Before sharing the receipts, read the copier log entries and any `workload_exit` output in `runner.json`: private values are replaced there using known values and patterns, which can miss one. Private configs, full CLI logs and cached credentials stay on the encrypted runner volume, which is deleted with the runner.
 
 ```sh
 python3 -m tools.qualification.msk collect --run-id "$run" --config "$config" \
@@ -67,7 +67,7 @@ python3 -m tools.qualification.msk collect --run-id "$run" --config "$config" \
 
 Fixture input errors or missing required observations make the affected case inconclusive. In `runner.json`, A, B and C each record `load` under `cases.sustained`: the 10-second intervals where submitted input differed from the requested rate by more than 3%, or by more than 5 records (30 in intervals that overlap the burst) if that is larger. Record checks still run. If they pass, a stream with such an interval is inconclusive. Observed loss, corruption, unexplained duplicates or progress past confirmed output fails qualification. Execution succeeds only when all cases pass and cleanup is verified.
 
-To explain a copier that exits or misbehaves, read these `runner.json` entries. They do not affect any result.
+To explain a copier or harness that exits or misbehaves, read these `runner.json` entries. They do not affect any result.
 
 - `copiers` has one entry for each launch: `a`, `b`, `c`, `denied`, and the same-group reruns `a-resume` and `b-resume`. Copiers started by the cloud probes are not listed; `cases.cloud-forward` and `cases.cloud-reverse` record their `cli_exit` and results.
   - `exit_code` is negative when a signal ended the process. `exited_at` is when the harness saw it end.
@@ -77,9 +77,9 @@ To explain a copier that exits or misbehaves, read these `runner.json` entries. 
   - `credential_events` lists each response the credential helper prepared for the copier: which credentials (`generation`), when the helper obtained them, when they expire and when it started sending them (`returned_at`). The last response may not have reached a copier that was exiting. It never includes the credentials. If the events cannot be read, it holds `unavailable` with the error type.
   - If the runner stops before the harness finishes, an entry can still say `running`. It describes the copier at `recorded_at`, when the receipt was last saved.
 - `cases.sustained.reboot.coordinators` gives the broker that coordinated each of the A and B groups when the reboot was requested (`at_request`). `rebooted` says whether it was the rebooted broker. A's group is on Serverless, so it is never marked as rebooted. A failed lookup has the status `unavailable` and null values.
-- `workload_exit` appears only if the harness process itself stopped before finishing the receipt, for example after a crash. It has the process's `exit_code` and the end of its output, including the stack of each Python thread after a fatal error. An exit code above 128 is 128 plus the number of the signal that ended it.
+- `workload_exit` appears only if the harness process itself stopped before finishing the receipt, for example after a crash. It has the process's `exit_code` and up to 60 lines of its output: the last 40, or after a fatal Python error the 20 lines before that error and 40 lines from it, which can cut off some thread stacks. Exception type names can appear as `<host>`. An exit code above 128 is 128 plus the number of the signal that ended it.
 
-The log entries keep Kafka error text and selected event fields. Broker hostnames, IP addresses, ARNs, the account ID, the bucket name, access keys, tokens and local paths become placeholders such as `<host>`.
+The log entries keep Kafka error text and selected event fields. In them and in `workload_exit`, broker hostnames, IP addresses, ARNs, the account ID, the bucket name, access keys, tokens and local paths become placeholders such as `<host>`.
 
 ## Tear down and check billing
 
