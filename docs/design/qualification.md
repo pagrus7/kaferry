@@ -172,8 +172,9 @@ CI skips the promoted release if its commit matches the PR base. New [break IDs]
 ## Managed-service qualification
 
 For the manual cross-cluster MSK run with IAM renewal and broker recovery, follow
-[Amazon MSK qualification](msk-qualification.md). Its AWS controller provisions and
-deletes the sandbox separately from the cloud probe.
+[Amazon MSK qualification](msk-qualification.md). For each run it creates and
+deletes the clusters and runner inside an AWS sandbox you prepare. The cloud probe below uses
+brokers you provide.
 
 Provision a sandbox and test identity separately; the lab creates/deletes unique topics but never provisions infrastructure. It needs topic-management permissions beyond ordinary copy grants. Keep private JSON outside the repository/evidence directory:
 

@@ -29,7 +29,7 @@ from .oracle import (
     PARTITIONS, CheckFailure, Inconclusive, affected, check_smoke, destination_write_denied,
     identity, log_events, reconcile_stream, renewal_proof, resume_assignments, verify_live_progress, verify_progress,
 )
-from .sandbox import BROKER, REGION, VERSION
+from .sandbox import BROKER, REGION, STREAM_OUTPUT, VERSION
 
 RATE = 10
 SECONDS = 20 * 60
@@ -470,7 +470,7 @@ class Lab:
                                      source={}, destination={}, renewal={'status': 'inconclusive'},
                                      progress_samples=[], drain_budget_seconds=DRAIN_SECONDS)
         src = self.make_topic(side, name + '-stream-input', report['source'])
-        dst = self.make_topic(1-side, name + '-stream-output', report['destination'])
+        dst = self.make_topic(1-side, name + STREAM_OUTPUT, report['destination'])
         group = self.namespace + '-' + name
         source = stack.enter_context(self.consumer(side, group))
         sink = stack.enter_context(self.consumer(1-side, 'qualification-check-' + uuid.uuid4().hex))

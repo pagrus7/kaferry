@@ -5,6 +5,8 @@ VERSION = '3.9.x'
 BROKER = 'kafka.t3.small'
 RUNNER = 't3.medium'
 RUN_TAG = 'KaferryQualification'
+# The fixture role is denied writes to topics with this suffix.
+STREAM_OUTPUT = '-stream-output'
 
 IAM = {'Sasl': {'Iam': {'Enabled': True}}}
 
@@ -56,7 +58,7 @@ def template(config, run, image, root_device, *, runner_public_ipv4=False):
         allow('kafka:RebootBroker kafka:ListClusterOperations', cluster_arns[1]),
         allow('sts:AssumeRole', copier_arn),
         allow('s3:PutObject', f"arn:aws:s3:::{config['evidence_bucket']}/{run}/runner.json"),
-        dict(allow('kafka-cluster:WriteData', [kafka + f'topic/{name}/*/kaferry-qualification-*-stream-output' for name in clusters]),
+        dict(allow('kafka-cluster:WriteData', [kafka + f'topic/{name}/*/kaferry-qualification-*{STREAM_OUTPUT}' for name in clusters]),
              Effect='Deny'),
     ]
     copier = [
