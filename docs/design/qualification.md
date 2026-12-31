@@ -154,9 +154,9 @@ KAFKA_TEST_BROKERS=127.0.0.1:19092 \
   sh tools/qualification/performance_run.sh origin/main HEAD --pairs 6 --archives
 ```
 
-The script builds both revisions from their commits, so uncommitted changes are not measured. It warms up the binaries, alternates which runs first and reports the median ratio and pair range. It starts the local test brokers and stops them when it exits, including brokers that were already running from `make broker`. Both revisions must support the chosen workloads. Archive comparisons require Avro support.
+The script builds both kaferry binaries from their commits, so uncommitted product changes are not measured; the workloads come from the current checkout. It warms up the binaries, alternates which runs first and reports the median ratio and pair range. It starts the local test brokers and stops them when it exits, including brokers that were already running from `make broker`. Both revisions must support the chosen workloads. Archive comparisons require Avro support.
 
-Results describe that host and workload. Each run replaces `build-results/performance.json`; copy it elsewhere to keep it. To measure a host's noise, compare a revision with itself, for example `HEAD HEAD`, several times. Treat differences within that range as noise.
+Results describe that host and workload. Each run replaces `build-results/performance.json`; copy it elsewhere to keep it. To measure a host's noise, compare a revision with itself, for example `HEAD HEAD`, several times. Treat head/base ratios that fall within the spread of those self-comparisons as noise.
 
 ## Published-version contracts
 
