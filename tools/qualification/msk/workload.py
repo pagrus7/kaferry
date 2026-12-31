@@ -848,7 +848,7 @@ class Reboot:
             directions[stream.name] = dict(partition=p, before=observed[p], before_delivery=stream.last[p],
                                            before_committed=stream.last_sample['committed'])
         self.window.start_burst()
-        self.record_coordinators(result, 'at_request')
+        self.record_coordinators(result)
         try:
             operation = self.lab.msk.reboot_broker(ClusterArn=self.lab.args.standard,
                                                    BrokerIds=[str(broker)])['ClusterOperationArn']
@@ -866,8 +866,10 @@ class Reboot:
                           burst_seconds=round(burst_end - burst_start, 3))
         raise Inconclusive('reboot lacked an observed effect and verified recovery on both affected partitions')
 
-    def record_coordinators(self, result, moment):
+    def record_coordinators(self, result):
         # Lookups finish in the background so they cannot delay the reboot or its observations.
+        # Look up only while every broker is up. A lookup that times out can later abort this process:
+        # https://github.com/confluentinc/librdkafka/issues/4605
         def finish(stream, record, future):
             try:
                 coordinator = future.result().coordinator.id
@@ -879,7 +881,7 @@ class Reboot:
 
         for stream in self.streams:
             record = dict(status='unavailable', broker=None, rebooted=None)
-            result.setdefault('coordinators', {}).setdefault(stream.name, {})[moment] = record
+            result.setdefault('coordinators', {})[stream.name] = dict(at_request=record)
             try:
                 future = self.lab.admin[stream.side].describe_consumer_groups(
                     [stream.group], request_timeout=10)[stream.group]
@@ -927,7 +929,6 @@ class Reboot:
                 return
             result['completed_at'] = stamp()
             self.window.stop_burst()
-            self.record_coordinators(result, 'after_completion')
             self.lab.save()
         for stream, metadata in zip(self.streams, observations):
             direction = result['directions'][stream.name]
