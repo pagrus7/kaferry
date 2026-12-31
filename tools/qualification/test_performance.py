@@ -7,31 +7,12 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-import zipfile
 from unittest.mock import patch
 
-from tools.qualification.performance import CASES, execute, previous
+from tools.qualification.performance import CASES, execute
 
 
 class PerformanceTest(unittest.TestCase):
-    def test_retained_artifacts_cannot_reuse_a_rejected_baseline(self):
-        # Given an expired artifact, a wrong-head report, then the latest usable report.
-        for compatible in (True, False):
-            with self.subTest(compatible=compatible):
-                reports = [{'head': 'wrong', 'compatible': True}, {'head': 'latest', 'compatible': compatible},
-                           {'head': 'older', 'compatible': True}]
-                archives = []
-                for report in reports:
-                    data = io.BytesIO()
-                    with zipfile.ZipFile(data, 'w') as zipped:
-                        zipped.writestr('performance.json', json.dumps(report))
-                    archives.append(data.getvalue())
-                runs = [{'databaseId': index, 'headSha': head} for index, head in enumerate(('expired', 'wrong-head', 'latest', 'older'))]
-                outputs = [json.dumps(runs)] + [json.dumps({'artifacts': [{'id': index, 'name': 'performance', 'expired': index == 0}]}) for index in range(4)]
-                with patch('tools.qualification.performance.command', side_effect=outputs), patch('tools.qualification.performance.subprocess.check_output', side_effect=archives):
-                    # When the matching report rejected its baseline, then older data cannot stall recalibration.
-                    self.assertEqual(previous('owner/repo'), reports[1] if compatible else None)
-
     def test_execution_records_complete_pairs_or_an_explicit_unavailable_result(self):
         # Given successful warmups or a baseline/head failure, including after one complete workload.
         for failure in (None, 'base', 'later-base', 'head'):
