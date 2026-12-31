@@ -59,6 +59,7 @@ const (
 	verdictUnknown           = "unknown"
 	verdictRunning           = "running"
 	verdictLimitReached      = "limit_reached"
+	reasonNoSavedProgress    = "no saved progress"
 )
 
 // StatusVerdict describes a saved status verdict.
@@ -73,7 +74,7 @@ var statusVerdicts = map[string]StatusVerdict{
 	verdictIncomplete:        {4, "Part of the selection has no saved stop."},
 	verdictUnknown:           {5, "Saved progress is absent, invalid or incompatible, or the group has an incompatible active member."},
 	verdictRunning:           {6, "Kafka group activity, unsettled state or a membership change was observed."},
-	verdictLimitReached:      {7, "All selected partitions have saved stops and at least one stopped at a worker record cap."},
+	verdictLimitReached:      {7, "All selected partitions have saved stops, at least one at a worker record cap, so records may remain."},
 }
 
 // StatusVerdicts returns the descriptions of the saved status verdicts.
@@ -141,7 +142,11 @@ func (r *StatusReport) addGuidance(follow, savedArchiveSelection bool) {
 	r.Meaning = statusVerdicts[r.Verdict].Meaning
 	switch r.Verdict {
 	case verdictUnknown:
-		r.Next = "Check the reason, then verify the group, query, and endpoints."
+		if r.Reason == reasonNoSavedProgress {
+			r.Next = "If this copy ran before, check the source, group and configuration. Running it now starts fresh and can repeat or skip records."
+		} else {
+			r.Next = "Check the reason, then verify the group, query, and endpoints."
+		}
 	case verdictRunning:
 		r.Next = "Wait briefly, then check status again."
 	case verdictIncomplete:
@@ -270,7 +275,7 @@ func (r *StatusReport) classify() {
 	}
 	switch {
 	case !anySaved:
-		r.Verdict, r.Reason = verdictUnknown, "no saved progress"
+		r.Verdict, r.Reason = verdictUnknown, reasonNoSavedProgress
 	case !allStopped:
 		r.Verdict, r.Reason = verdictIncomplete, "partitions have no saved stop"
 	default:

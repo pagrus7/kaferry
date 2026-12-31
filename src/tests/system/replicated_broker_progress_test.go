@@ -56,7 +56,7 @@ func TestHarnessBrokerRestartRechecksFailureAfterHealthObservation(t *testing.T)
 func TestHarnessBrokerRestartRequiresCurrentLifetimeInsideRecoveryWindow(t *testing.T) {
 	// Given an actual healthy child and recorded broker fault, when it exits,
 	// then restart belongs only to this lifetime and the configured recovery.
-	process := brokerLogChild(t, "save progress: transport unavailable")
+	process := brokerLogChild(t, "poll source: transport unavailable")
 	s := brokerFaultChildCopy(t, process)
 	require.NoError(t, process.stdin.Close())
 	require.Error(t, process.wait())
@@ -78,7 +78,7 @@ func TestHarnessBrokerRestartRequiresCurrentLifetimeInsideRecoveryWindow(t *test
 
 func TestHarnessNetworkOutageRestartRequiresFirstWorkerRSSAndActiveCut(t *testing.T) {
 	// Given the healthy first worker under a recorded destination route cut.
-	process := brokerLogChild(t, "save progress: changed connection diagnostic")
+	process := brokerLogChild(t, "poll source: changed connection diagnostic")
 	s := brokerFaultChildCopy(t, process)
 	s.caseID = "network/destination-outage"
 	s.active.Event.Role = faults.Role{Kind: "worker-destination", Cluster: "destination", Worker: 1}

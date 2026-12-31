@@ -45,7 +45,9 @@ func (s *ownershipCase) coordinatorFailure(worker *ownershipCaseWorker, exit *br
 	if err != nil || !ready || work.Summary == nil {
 		return terminal, false
 	}
-	return terminal, strings.Contains("\n"+terminal, "\npoll source: ") || strings.Contains("\n"+terminal, "\nsave progress: ")
+	// Periodic saves are retried, so a failed save alone comes from a save at
+	// assignment or before exit and does not explain a fault exit.
+	return terminal, strings.Contains("\n"+terminal, "\npoll source: ")
 }
 
 func (s *ownershipCase) coordinatorOwnedIntents(worker *ownershipCaseWorker, exit *brokerExitWitness) bool {

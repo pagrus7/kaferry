@@ -28,9 +28,7 @@ func executeHelp(args []string, stdout, stderr io.Writer) int {
 			return printCLIText(stdout, stderr, helpTopic(overviewHelp))
 		case "sql":
 			return printCLIText(stdout, stderr, helpTopic(sqlHelp))
-		case "status":
-			return printCLIText(stdout, stderr, helpTopic(statusHelp))
-		case "run", "explain":
+		case "run", "explain", "status":
 			return printCLIText(stdout, stderr, commandHelp(args[1]))
 		}
 	}
@@ -88,10 +86,9 @@ Choose exactly one SQL input.
 		usage += "  --json               Print JSON.\n"
 	}
 
-	example := "kaferry " + command + " -f copy.sql"
+	usage += "\nExample: kaferry " + command + " -f copy.sql"
 	if command == "status" {
-		example += " --json"
-		usage += "\nThe statement must use a named GROUP.\n"
+		return usage + " --json\n\n" + helpTopic(statusHelp)
 	}
-	return usage + "\nExample: " + example + "\n"
+	return usage + "\n"
 }

@@ -252,6 +252,128 @@ func TestAWSIAMRetrievesRotatingCredentialsAndRedactsProviderErrors(t *testing.T
 	require.EqualError(t, err, "kafka AWS_MSK_IAM authentication failed")
 }
 
+func TestAWSIAMRenewsExpiringSDKCredentials(t *testing.T) {
+	// Given a container credential endpoint whose first credentials expire within a minute.
+	var requests atomic.Int32
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := requests.Add(1)
+		lifetime := time.Hour
+		if n == 1 {
+			lifetime = 30 * time.Second
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"AccessKeyId": fmt.Sprintf("key-%d", n), "SecretAccessKey": "private-key", "Token": "private-token",
+			"Expiration": time.Now().Add(lifetime).UTC().Format(time.RFC3339),
+		})
+	}))
+	t.Cleanup(endpoint.Close)
+	for _, name := range []string{
+		"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE",
+		"AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+		"AWS_CONTAINER_AUTHORIZATION_TOKEN", "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+	} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("AWS_CONTAINER_CREDENTIALS_FULL_URI", endpoint.URL)
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "absent"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "absent"))
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	mechanism := configuredMechanism(t, map[string]string{"sasl.mechanism": "AWS_MSK_IAM"})
+	// When brokers authenticate repeatedly, then renew the expiring credentials once and reuse the replacement.
+	for _, key := range []string{"key-1/", "key-2/", "key-2/"} {
+		requireSigningKey(t, mechanism, key)
+	}
+	require.Equal(t, int32(2), requests.Load(), "credential requests: one initial and one renewal")
+}
+
+// processCredentials selects a profile whose helper records each run. Its first
+// credentials last for the given time and its second run starts with a command.
+func processCredentials(t *testing.T, first time.Duration, secondRun string) string {
+	t.Helper()
+	directory := t.TempDir()
+	for run, lifetime := range []time.Duration{first, time.Hour, time.Hour} {
+		response, err := json.Marshal(map[string]any{
+			"Version": 1, "AccessKeyId": fmt.Sprintf("key-%d", run+1), "SecretAccessKey": "private-key",
+			"SessionToken": "private-token", "Expiration": time.Now().Add(lifetime).UTC().Format(time.RFC3339),
+		})
+		require.NoError(t, err)
+		writeFixture(t, directory, fmt.Sprintf("response-%d", run+1), response)
+	}
+	helper := writeFixture(t, directory, "helper.sh", []byte(`cd "$(dirname "$0")" && echo run >> runs
+run=$(($(wc -l < runs)))
+if test $run = 2; then `+secondRun+`; fi
+cat response-$run`))
+	t.Setenv("AWS_PROFILE", "helper")
+	t.Setenv("AWS_CONFIG_FILE", writeFixture(t, directory, "config", []byte("[profile helper]\ncredential_process = sh '"+helper+"'\n")))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(directory, "absent"))
+	for _, name := range []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_WEB_IDENTITY_TOKEN_FILE"} {
+		t.Setenv(name, "")
+	}
+	return directory
+}
+
+// requireSigningKey authenticates a broker; an empty key means it must fail.
+func requireSigningKey(t *testing.T, mechanism sasl.Mechanism, key string) {
+	t.Helper()
+	_, first, err := mechanism.Authenticate(t.Context(), "b-1.fixture.kafka.us-east-1.amazonaws.com:9098")
+	if key == "" {
+		require.EqualError(t, err, "kafka AWS_MSK_IAM authentication failed")
+		return
+	}
+	require.NoError(t, err)
+	var signed map[string]string
+	require.NoError(t, json.Unmarshal(first, &signed))
+	require.Contains(t, signed["x-amz-credential"], key)
+}
+
+func TestAWSIAMRenewsProcessCredentialsBeforeTheyExpire(t *testing.T) {
+	for _, tc := range []struct {
+		name, secondRun string
+		first           time.Duration
+		keys            []string
+	}{
+		{"helper succeeds", "true", 4 * time.Minute, []string{"key-1/", "key-2/", "key-2/"}},
+		{"helper fails once", "exit 1", 4 * time.Minute, []string{"key-1/", "key-1/", "key-3/", "key-3/"}},
+		{"helper fails after expiry", "exit 1", -time.Minute, []string{"key-1/", "", "key-3/"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a credential_process helper whose first credentials are near or past expiry.
+			processCredentials(t, tc.first, tc.secondRun)
+			mechanism := defaultAWSMechanism()
+			// When brokers authenticate, then renew early, reuse the replacement and keep old credentials only while valid.
+			for _, key := range tc.keys {
+				requireSigningKey(t, mechanism, key)
+			}
+		})
+	}
+}
+
+func TestAWSIAMStuckHelperDoesNotHoldUpValidCredentials(t *testing.T) {
+	// Given valid credentials near expiry and a credential_process helper that no longer returns.
+	directory := processCredentials(t, 4*time.Minute, "until test -e release; do sleep 0.01; done")
+	provider := &awsCredentials{}
+	mechanism := awsMechanism(provider)
+	requireSigningKey(t, mechanism, "key-1/")
+	// When many broker connections authenticate at once, then each uses the valid credentials after one short wait.
+	const connections = 8
+	started, results := time.Now(), make(chan string, connections)
+	for range connections {
+		go func() {
+			_, first, err := mechanism.Authenticate(t.Context(), "b-1.fixture.kafka.us-east-1.amazonaws.com:9098")
+			results <- fmt.Sprint(string(first), err)
+		}()
+	}
+	for range connections {
+		result := <-results
+		require.Contains(t, result, "key-1/")
+		require.Contains(t, result, "<nil>")
+	}
+	require.Less(t, time.Since(started), 3*awsRenewalWait)
+	writeFixture(t, directory, "release", nil)
+	_, err := provider.provider.Retrieve(t.Context()) // Let the helper finish before its directory is removed.
+	require.NoError(t, err)
+}
+
 func TestAWSIAMConfigurationErrorsStayRedacted(t *testing.T) {
 	// Given an explicitly selected private profile absent from otherwise valid shared configuration.
 	path := writeFixture(t, t.TempDir(), "private-config", []byte("[default]\nregion = us-east-1\n"))

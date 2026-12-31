@@ -142,7 +142,7 @@ func TestStatusExposesIncompatibleArchiveCursor(t *testing.T) {
 	require.Equal(t, new(int64(7)), report.Partitions[0].Position)
 	require.Equal(t, "old", report.Partitions[0].Fingerprint)
 	require.Equal(t, archives.source.Stop, report.Partitions[0].Stop)
-	requireStatusGuidance(t, report, true)
+	requireStatusGuidance(t, report, true, false)
 }
 
 func TestArchiveStatusGuidance(t *testing.T) {
@@ -175,7 +175,10 @@ func TestArchiveStatusGuidance(t *testing.T) {
 			// Then guidance reflects the verdict and any validated saved selection.
 			require.NoError(t, err)
 			require.Equal(t, tc.verdict, report.Verdict)
-			requireStatusGuidance(t, report, tc.saved)
+			if !tc.saved && !tc.corrupt {
+				require.Equal(t, "no saved progress", report.Reason)
+			}
+			requireStatusGuidance(t, report, tc.saved, tc.name == "fresh selection")
 		})
 	}
 }
@@ -320,8 +323,10 @@ func kafkaStatusVerdict(t *testing.T, name, verdict string, code int) {
 	require.NoError(t, err)
 	require.Equal(t, verdict, r.Verdict)
 	require.Equal(t, code, r.ExitCode())
-	requireStatusGuidance(t, r, false)
+	requireStatusGuidance(t, r, false, name == "no progress")
 	switch name {
+	case "no progress":
+		require.Equal(t, "no saved progress", r.Reason)
 	case "worker threshold":
 		require.Equal(t, "worker record threshold reached", r.Reason)
 	case "mixed stops":
@@ -342,7 +347,7 @@ func kafkaStatusVerdict(t *testing.T, name, verdict string, code int) {
 	}
 }
 
-func requireStatusGuidance(t *testing.T, report StatusReport, savedArchiveSelection bool) {
+func requireStatusGuidance(t *testing.T, report StatusReport, savedArchiveSelection, expectFreshStart bool) {
 	t.Helper()
 	const completionNote = "Completion permits filtered or skipped records, does not guarantee exactly-once writes and does not verify destination data."
 	want := map[string]struct {
@@ -362,7 +367,7 @@ func requireStatusGuidance(t *testing.T, report StatusReport, savedArchiveSelect
 			next:    "To resume, rerun with the same query, group, and configuration.",
 		},
 		"limit_reached": {
-			meaning: "All selected partitions have saved stops and at least one stopped at a worker record cap.",
+			meaning: "All selected partitions have saved stops, at least one at a worker record cap, so records may remain.",
 			next:    "Rerun the same job for another allowance.",
 		},
 		"complete_within_disorder": {
@@ -377,6 +382,9 @@ func requireStatusGuidance(t *testing.T, report StatusReport, savedArchiveSelect
 			notes:   []string{completionNote},
 		},
 	}[report.Verdict]
+	if expectFreshStart {
+		want.next = "If this copy ran before, check the source, group and configuration. Running it now starts fresh and can repeat or skip records."
+	}
 	if savedArchiveSelection {
 		want.notes = append(want.notes, "This group's saved archive checkpoint fixes the file selection.")
 	}

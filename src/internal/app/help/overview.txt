@@ -14,10 +14,10 @@ Choose one SQL input for run, explain, or status
 
 Optional configuration
   -c config.toml  Load connections and worker settings from TOML.
+TOPIC 'orders' uses connection default. TOPIC 'orders@prod' uses prod.
 
-Start a Kafka broker on localhost:9092.
-Create topics orders, orders-copy, orders-hour and orders-restored.
-Add a few recent sample records to orders before the first run.
+Examples assume localhost:9092, recent records in orders, and existing topics
+orders-copy, orders-hour and orders-restored.
 Each Kafka destination needs the partition IDs copied from the source.
 
 Save one statement below as copy.sql. Use the same SQL and config throughout.
@@ -48,22 +48,20 @@ Replay completed files from the archive created above
   SELECT * FROM ARCHIVE 'orders-archive' WITH (GROUP = 'demo-replay');
 
 Normal exit codes
-  0  Success or clean stop
+  0  Success, clean stop or worker cap (records may remain)
   1  Operational failure
   2  Invalid input or startup validation failure
   3  Timed out waiting for a partition assignment
-  4  Status incomplete
-  5  Status unknown
-  6  Status running
-  7  Status worker record cap reached
+  4  status verdict: incomplete
+  5  status verdict: unknown
+  6  status verdict: running
+  7  status verdict: limit_reached
 
-See Exit codes in the full reference.
 https://github.com/pagrus7/kaferry/blob/main/docs/reference.md#exit-codes
 
 More help
   kaferry help sql       Statement grammar and setting defaults
-  kaferry help status    Saved progress verdicts
+  kaferry help status    Status flags and verdicts
   kaferry help run       Run flags and example
   kaferry help explain   Explain flags and example
-  kaferry status --help  Status flags and example
 https://github.com/pagrus7/kaferry/tree/main/docs

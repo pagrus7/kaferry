@@ -154,9 +154,9 @@ KAFKA_TEST_BROKERS=127.0.0.1:19092 \
   sh tools/qualification/performance_run.sh origin/main HEAD --pairs 6 --archives
 ```
 
-The wrapper cleans up after each comparison. [Performance CI](../../.github/workflows/performance.yml) warms up the binaries, alternates which runs first and reports the median ratio and pair range. Both revisions must support the chosen workloads. Archive comparisons require Avro support. The retained results describe that runner and workload, without a merge gate.
+The script builds both kaferry binaries from their commits, so uncommitted product changes are not measured; the workloads come from the current checkout. It warms up the binaries, alternates which runs first and reports the median ratio and pair range. It starts the local test brokers and stops them when it exits, including brokers that were already running from `make broker`. Both revisions must support the chosen workloads. Archive comparisons require Avro support.
 
-Use nightly same-binary calibration to measure noise. Review at least 20 runs before setting `PERFORMANCE_MODE=comparison`. Use `ci:performance` for a PR or supply a base in manual dispatch. Measurements and raw evidence are retained for 30 days.
+Results describe that host and workload. Each run replaces `build-results/performance.json`; copy it elsewhere to keep it. To measure a host's noise, compare a revision with itself, for example `HEAD HEAD`, several times. Treat head/base ratios that fall within the spread of those self-comparisons as noise.
 
 ## Published-version contracts
 

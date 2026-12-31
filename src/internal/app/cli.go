@@ -151,7 +151,7 @@ func parseArgs(args []string, stderr io.Writer) (commandOptions, error) {
 		}
 	})
 	if inputs != 1 || flags.NArg() != 0 {
-		err := fmt.Errorf("exactly one statement input is required")
+		err := errors.New("use exactly one SQL input flag (-f or -e); positional arguments are unsupported")
 		fmt.Fprintln(stderr, err)
 		return options, err
 	}

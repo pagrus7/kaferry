@@ -13,7 +13,6 @@ import statistics
 import subprocess
 import tarfile
 import tempfile
-import zipfile
 
 from tools.ci.ci import run
 
@@ -30,48 +29,6 @@ def command(*args, **kwargs):
 
 def resolve(ref):
     return command('git', 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}')
-
-
-def previous(repository):
-    runs = json.loads(command('gh', 'run', 'list', '--repo', repository, '--workflow',
-                              'performance.yml', '--branch', 'main', '--event', 'schedule', '--status', 'success',
-                              '--limit', '30', '--json', 'databaseId,headSha'))
-    for item in runs:
-        artifacts = json.loads(command('gh', 'api', f'repos/{repository}/actions/runs/{item["databaseId"]}/artifacts'))['artifacts']
-        for artifact in artifacts:
-            if artifact['name'] != 'performance' or artifact['expired']:
-                continue
-            archive = subprocess.check_output(['gh', 'api', f'repos/{repository}/actions/artifacts/{artifact["id"]}/zip'])
-            with zipfile.ZipFile(io.BytesIO(archive)) as zipped:
-                report = json.loads(zipped.read('performance.json'))
-            if report.get('head') == item['headSha']:
-                return report if report.get('compatible') else None
-    return None
-
-
-def plan():
-    head = resolve('HEAD')
-    requested = os.environ.get('BASE_INPUT', '')
-    mode = os.environ.get('PERFORMANCE_MODE', 'calibration')
-    if mode not in {'calibration', 'comparison'}:
-        raise ValueError('PERFORMANCE_MODE must be calibration or comparison')
-    event = os.environ.get('EVENT', '')
-    baseline = None
-    if requested:
-        base = resolve(requested)
-    elif mode == 'comparison' and event == 'pull_request':
-        base = command('git', 'merge-base', resolve(os.environ['PR_BASE']), head)
-    elif mode == 'comparison':
-        baseline = previous(os.environ['GITHUB_REPOSITORY'])
-        base = baseline['head'] if baseline else head
-    else:
-        base = head
-    result = {'base': base, 'head': head,
-              'run': not (event == 'schedule' and mode == 'comparison' and base == head and baseline is not None)}
-    with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-        for key, value in result.items():
-            output.write(f'{key}={str(value).lower()}\n')
-    print(json.dumps(result, indent=2))
 
 
 def build(ref, root):
@@ -166,23 +123,19 @@ def execute(base, head, pairs, counts, archives=False, archive_payload="random")
         return report
     finally:
         if not report['compatible']:
-            report.setdefault('unavailable', 'Measurements are incomplete and do not update the baseline.')
+            report.setdefault('unavailable', 'Measurements are incomplete; no ratios are reported.')
             report['workloads'] = {}
         (directory / 'performance.json').write_text(json.dumps(report, indent=2) + '\n')
         rows = ['## Paired performance', '', f'Base `{base}` · Head `{head}` · {report["phase"]}', '',
-                report.get('unavailable', 'Same-runner measurements; ratios above 1 mean higher throughput. No regression gate.'), '',
+                report.get('unavailable', 'Same-host measurements; ratios above 1 mean higher throughput. No regression gate.'), '',
                 '| Workload | Median head/base | Pair min–max |', '| --- | ---: | ---: |']
         rows += [f'| {name} | {value["median"]:.3f} | {value["minimum"]:.3f}–{value["maximum"]:.3f} |' for name, value in report['workloads'].items()]
-        if summary := os.environ.get('GITHUB_STEP_SUMMARY'):
-            with open(summary, 'a') as output:
-                output.write('\n'.join(rows) + '\n')
         print('\n'.join(rows))
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
-    sub.add_parser('plan')
     measure_parser = sub.add_parser('run')
     measure_parser.add_argument('base')
     measure_parser.add_argument('head')
@@ -190,7 +143,4 @@ if __name__ == '__main__':
     measure_parser.add_argument('--archives', action='store_true')
     measure_parser.add_argument("--archive-payload", choices=("compressible", "random"), default="random")
     args = parser.parse_args()
-    if args.command == 'plan':
-        plan()
-    else:
-        execute(args.base, args.head, args.pairs, {'kafka': 160000, 'file': 200000}, args.archives, args.archive_payload)
+    execute(args.base, args.head, args.pairs, {'kafka': 160000, 'file': 200000}, args.archives, args.archive_payload)

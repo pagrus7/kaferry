@@ -18,6 +18,7 @@ import (
 
 //kaferry:guarantee completion.offset-end
 func TestLatestFreezesReadableEndAndKeepsItAfterResume(t *testing.T) {
+	t.Parallel()
 	// Given committed records and an unresolved transactional tail.
 	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, "input", "output"))
 	defer cluster.Close()
@@ -56,6 +57,7 @@ func TestLatestFreezesReadableEndAndKeepsItAfterResume(t *testing.T) {
 
 //kaferry:guarantee window assignment.added
 func TestNewPartitionAssignmentInitializesFromQueryAndSavedWindow(t *testing.T) {
+	t.Parallel()
 	for _, windowed := range []bool{false, true} {
 		t.Run(fmt.Sprint(windowed), func(t *testing.T) {
 			newPartitionInitialization(t, windowed)

@@ -22,7 +22,7 @@ WITH CONNECTION dr AS (
   'sasl.username' = 'copier',
   'sasl.password' = ENV('DR_PASSWORD')
 )
-INSERT INTO TOPIC 'orders@dr'
+INSERT INTO TOPIC 'orders-copy@dr'
 SELECT * FROM TOPIC 'orders@prod' WITH (GROUP = 'orders-dr')
 WHERE RECORD_OFFSET < LATEST;
 ```
@@ -46,7 +46,7 @@ An offset is a position within a partition. Kafka numeric starts must be within 
 Different offset ranges may use parenthesized branches joined by `OR`. Each branch needs `PARTITION IN` or `PARTITION BETWEEN` and an upper offset bound; selections must be disjoint. Unlisted partitions are excluded. Shared timestamp predicates may follow the branches with `AND`; shared partition/offset predicates and timestamps inside branches are unsupported:
 
 ```sql
-INSERT INTO TOPIC 'orders@backup'
+INSERT INTO TOPIC 'orders-copy@backup'
 SELECT * FROM TOPIC 'orders@prod' WITH (GROUP = 'orders-offset-repair')
 WHERE (PARTITION IN (0) AND RECORD_OFFSET BETWEEN 100 AND 199)
    OR (PARTITION IN (2) AND RECORD_OFFSET >= 900 AND RECORD_OFFSET < LATEST);
@@ -122,7 +122,7 @@ The text groups similar partitions and limits the windows, partition IDs per win
 | `unknown` | Saved progress is absent, invalid or incompatible, or the group has an incompatible active member. |
 | `running` | Kafka group activity, unsettled state or a membership change was observed. |
 | `incomplete` | Part of the selection has no saved stop. |
-| `limit_reached` | All selected partitions have saved stops and at least one stopped at a worker record cap. |
+| `limit_reached` | All selected partitions have saved stops, at least one at a worker record cap, so records may remain. |
 | `complete_within_disorder` | All selected partitions finished and at least one stopped early under MAX_OUT_OF_ORDER. |
 | `complete` | Source processing finished for the selected finite scope: saved offset ends or the saved archive selection. |
 
@@ -200,6 +200,12 @@ Asynchronous broker failures, authentication/authorization errors, out-of-range 
 
 The stable diagnostic labels `poll source` and `save progress` identify source polling and saving confirmed progress. Polling can include assignment, position and destination-routing checks; these labels identify the operation, not the failed broker or network path.
 
+While a Kafka-source copy runs, a progress save that fails because the group is rebalancing or a broker is unavailable logs the warning `progress not saved; copying continues and the save will be retried` with `partitions` and `reason`. The worker tries again at least one second later, without a time limit. Unsaved records still count toward the [worker caps](#worker-settings), so reading pauses at a cap until a save succeeds.
+
+After the worker's first assignment, reading also keeps retrying connection attempts that are reset, unreachable or closed during negotiation, and failed DNS lookups, and logs `source unavailable; Kafka client will retry`. Before that assignment the same errors exit `1`, including for a worker that joins the group during an outage. A long outage therefore shows as warnings, not a process exit. With [metrics](#observability) enabled, `progress.last_success` stops advancing.
+
+When a worker receives partitions, including after a rebalance, it reads saved progress, looks up offsets and saves the starting positions. These steps and the save before the worker stops are not retried. If one fails, the worker exits `1`, and a restart copies the unsaved records again.
+
 On assignment or restart, saved Kafka progress below the retained log start resumes at that log start and logs the stable diagnostic label `expired source position` with `partition`, `saved`, `log_start` and `offset_gap`. The gap is an offset difference, not a lost-record count; deleted input cannot be recovered. Saved progress above log end fails. A saved captured end outside retained positions also fails. Fresh explicit offset bounds outside retained positions fail instead of skipping.
 
 ### Worker settings
@@ -264,7 +270,7 @@ Queue/fetch overrides must be positive. Byte queue settings use KiB. Large or co
 
 ### CLI and exit codes
 
-`kaferry help` prints the overview, `kaferry help sql` prints grammar and defaults, and `kaferry help status` prints saved verdicts, all to stdout with exit code 0.
+`kaferry help` prints examples, `kaferry help sql` prints grammar and defaults, and `kaferry help COMMAND` or `kaferry COMMAND --help` prints that command's flags, plus verdicts for `status`. Help requested with `help` or `--help` goes to stdout.
 
 `run`, `explain` and `status` accept exactly one input: `--file/-f path`, `--sql/-e statement`, or `--file -`. `--config/-c path` loads TOML. `explain` and `status` write text or `--json` to stdout; `run` keeps stdout empty during copies. Events are JSON on stderr; errors also print a plain-text message after cleanup. Status verdicts use stdout, including nonzero verdicts. Shutdown timeout diagnostics name the operation still running.
 
@@ -272,14 +278,14 @@ Queue/fetch overrides must be positive. Byte queue settings use KiB. Large or co
 
 | Normal exit | Meaning |
 | --- | --- |
-| 0 | This worker [finished its input or reached its record cap](#how-a-copy-ends) or a signal cleanly stopped uncapped FOLLOW. Status is `complete` or `complete_within_disorder`, or help or a preview printed. SKIP counts do not change the code |
+| 0 | The worker finished its input, [reached its record cap](#how-a-copy-ends) (records may remain), or stopped uncapped FOLLOW cleanly on a signal. Status is `complete` or `complete_within_disorder`, or help or a preview printed. SKIP counts do not change the code |
 | 1 | Copy, inspection, output, cleanup or the shutdown deadline failed, or a signal arrived before completion of startup, a file copy, or a bounded Kafka copy or capped FOLLOW copy. Conflicts after the first consumed record also exit 1 |
 | 2 | Usage/parse/plan/configuration error, or a validation conflict before the first consumed record (Kafka topic validation, query/source identity, replay checkpoint/lock or self-copy) |
 | 3 | For a bounded Kafka copy or capped FOLLOW copy, Kafka assigned this worker no partitions, and none arrived within `worker.idle_exit` (default 30 seconds). Other workers may still be copying. Configure whether your supervisor restarts this worker on code 3 |
 | 4 | Status is `incomplete`: a partition lacks a saved stop |
 | 5 | Status is `unknown`: progress is absent, invalid or incompatible, or the group has an incompatible active member |
 | 6 | Status is `running`: group activity or a change was observed |
-| 7 | Status is `limit_reached`: saved worker record caps leave source completion unestablished; rerun the same job for another allowance |
+| 7 | Status is `limit_reached`. Records may remain after a worker record cap |
 
 A busy replay-group lock exits 2. Errors while writing, publishing or recovering archive data exit 1. Startup Kafka topic-validation conflicts (for example, topic authorization denied) exit 2. The first failure determines the code; cleanup cannot replace it. A second signal or external forced termination can use system signal status.
 

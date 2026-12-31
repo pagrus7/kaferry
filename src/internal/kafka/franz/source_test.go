@@ -3,7 +3,10 @@ package franz
 import (
 	"context"
 	"errors"
+	"net"
+	"os"
 	"reflect"
+	"syscall"
 	"testing"
 	"time"
 
@@ -318,5 +321,35 @@ func TestPollReturnsTerminalFetchErrorWithoutDelivery(t *testing.T) {
 	case <-done:
 	default:
 		t.Fatal("terminal fetch ownership was not released")
+	}
+}
+
+//kaferry:guarantee errors
+func TestFailedConnectionsStopTheSourceOnlyBeforeItsFirstAssignment(t *testing.T) {
+	reset := os.NewSyscallError("connect", syscall.ECONNRESET)
+	for _, tc := range []struct {
+		name            string
+		failure         error
+		startup, active bool // Whether the source stops before and after an assignment.
+	}{
+		{"DNS lookup", &net.OpError{Op: "dial", Err: &net.DNSError{IsNotFound: true}}, true, false},
+		{"reset while connecting", &net.OpError{Op: "dial", Err: reset}, true, false},
+		{"closed during negotiation", &kgo.ErrGroupSession{Err: &kgo.ErrFirstReadEOF{}}, true, false},
+		{"reset while reading", &net.OpError{Op: "read", Err: reset}, false, false},
+		{"rejected credentials", kerr.SaslAuthenticationFailed, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a source that has not received an assignment.
+			source, _ := sourceFixture(t)
+			for _, stops := range []bool{tc.startup, tc.active} {
+				// When fetching fails, before and then after an assignment is processed.
+				source.pump.fetched <- fetchResult{err: tc.failure, done: make(chan struct{})}
+				_, err := source.Poll(t.Context(), time.Second)
+				// Then failed connections stop it only before the assignment; rejected credentials always do.
+				require.Equal(t, stops, err != nil, "assigned=%t: %v", source.assigned, err)
+				source.err = nil
+				require.NoError(t, source.lifecycle(t.Context(), lifecycleEvent{answer: make(chan lifecycleAnswer, 1)}))
+			}
+		})
 	}
 }

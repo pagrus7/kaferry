@@ -61,20 +61,8 @@ func (s *Service) topicSource(ctx context.Context, p plan.Plan, connection kafka
 	var warnings []string
 	report.Partitions, warnings = partitionRows(p, located, saved)
 	report.Warnings = append(report.Warnings, warnings...)
-	if hasPreviewEnd(report.Partitions) {
-		report.Warnings = append(report.Warnings, "Unsaved LATEST ends are previews; execution resolves and saves them independently.")
-	}
 
 	return nil
-}
-
-func hasPreviewEnd(partitions []Partition) bool {
-	for _, row := range partitions {
-		if row.EndOrigin == "preview" {
-			return true
-		}
-	}
-	return false
 }
 
 func topicStartRule(p plan.Plan, partitions []int32, hasSaved bool) string {

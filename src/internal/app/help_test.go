@@ -21,7 +21,6 @@ func TestCLIHelpTopics(t *testing.T) {
 		{[]string{"help", "--help"}, "overview.txt"},
 		{[]string{"help", "-h"}, "overview.txt"},
 		{[]string{"help", "sql"}, "sql.txt"},
-		{[]string{"help", "status"}, "status.txt"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			// Given a help invocation without SQL or configuration.
@@ -102,6 +101,9 @@ func TestCLICommandHelp(t *testing.T) {
 			if command != "run" {
 				flags = append(flags, "--json")
 			}
+			if command == "status" {
+				require.True(t, strings.HasSuffix(help, helpTopic(statusHelp)))
+			}
 			require.Equal(t, len(flags), strings.Count(help, "\n  -"))
 			for _, name := range flags {
 				require.Equal(t, 1, strings.Count(help, "\n  "+name+" "), "%s", name)
@@ -126,7 +128,7 @@ func TestCLICommandFlagErrorUsesStderr(t *testing.T) {
 }
 
 func TestCLIHelpCommandAliases(t *testing.T) {
-	for _, command := range []string{"run", "explain"} {
+	for _, command := range []string{"run", "explain", "status"} {
 		t.Run(command, func(t *testing.T) {
 			// Given a statement command with its usual flag help.
 			var canonical, alias, stderr bytes.Buffer
