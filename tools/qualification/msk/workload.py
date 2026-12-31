@@ -5,6 +5,8 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
+from functools import partial
+import gc
 import hashlib
 import json
 import os
@@ -21,6 +23,7 @@ import uuid
 from tools.qualification.broker_probe import (
     client_properties, read_topic, records, sql_string, wait_topic_ready,
 )
+from .copier import Copier, credential_events, stamp
 from .credentials import kafka_sockets, process_identity, reset_connections
 from .oracle import (
     PARTITIONS, CheckFailure, Inconclusive, affected, check_smoke, destination_write_denied,
@@ -39,10 +42,6 @@ POST_EXPIRY_SECONDS = 60
 CONTROL_RATE = 1
 DRAIN_SECONDS = 120
 MAX_PROGRESS_GAP_SECONDS = 60
-
-
-def stamp():
-    return datetime.now(timezone.utc).isoformat()
 
 
 def eventually(check, seconds):
@@ -146,12 +145,50 @@ class Input:
     def verify(self):
         if self.errors or len(self.acknowledged) != sum(self.rate_buckets.values()):
             raise Inconclusive('fixture producer did not acknowledge all submitted input')
+
+    def load(self):
+        missed = []
         for bucket, start in enumerate(range(0, SECONDS, 10)):
             end = min(start + 10, SECONDS)
             burst = self.window.burst_overlap(self.window.started + start, self.window.started + end) if self.burst else 0
             expected = self.rate * (end - start) + (BURST_RATE - self.rate) * burst
             if abs(self.rate_buckets[bucket] - expected) > max(30 if burst else 5, expected * 0.03):
-                raise Inconclusive('fixture producer did not sustain the requested rate')
+                missed.append(dict(offset_seconds=start, submitted=self.rate_buckets[bucket], expected=round(expected)))
+        return dict(status='missed' if missed else 'met', missed_intervals=missed)
+
+
+def judge(result, streams, window):
+    a, b, control = (stream.result for stream in streams)
+    renewal = result['renewal'] = dict(status='inconclusive')
+    completed = result['reboot'].get('completed_at')
+    expiries = [stream.expiry for stream in streams]
+    if completed and all(expiries):
+        cutoff = min(expiries) - timedelta(seconds=EXPIRY_MARGIN_SECONDS)
+        renewal['reboot_deadline'] = cutoff.isoformat()
+        renewal['reboot_completed_in_time'] = datetime.fromisoformat(completed) <= cutoff
+    if renewal.get('reboot_completed_in_time') and all(
+            stream['renewal']['status'] == 'passed' for stream in (a, b, control)):
+        renewal['status'] = 'passed'
+    outcomes = [a, b, control, result['reboot']]
+    if any(case['status'] == 'failed' for case in outcomes):
+        raise CheckFailure('a sustained copy, negative control or reboot check failed')
+    if result['reboot']['status'] == 'passed':
+        for stream in streams[:2]:
+            if stream.result['status'] == 'passed':
+                direction = result['reboot']['directions'][stream.name]
+                try:
+                    stream.result['max_healthy_progress_gap_seconds'] = verify_live_progress(
+                        stream.result['progress_samples'], MAX_PROGRESS_GAP_SECONDS,
+                        [(window.started_at, result['reboot']['request_at']),
+                         (direction['healthy']['at'], window.ends_at)])
+                except Inconclusive as error:
+                    stream.result.update(status='inconclusive', reason=str(error))
+    # Record checks finish first, so a load miss cannot hide a copy failure or pass as full qualification.
+    for stream in (a, b, control):
+        if stream['status'] == 'passed' and stream['load']['status'] != 'met':
+            stream.update(status='inconclusive', reason='record checks passed, but fixture input missed the load target')
+    if any(case['status'] == 'inconclusive' for case in outcomes) or renewal['status'] != 'passed':
+        raise Inconclusive('the sustained run lacked input, recovery or renewal evidence')
 
 
 class Lab:
@@ -175,6 +212,7 @@ class Lab:
                            checker='confluent-kafka ' + confluent_kafka.__version__,
                            librdkafka=confluent_kafka.libversion()[0], cases={})
         self.receipt_lock = Lock()
+        self.copiers = {}
         self.save()
         self.created = 0
 
@@ -217,6 +255,7 @@ class Lab:
 
     def save(self):
         with self.receipt_lock:
+            self.report['copiers'] = {name: copier.report() for name, copier in self.copiers.copy().items()}
             raw = json.dumps(self.report).encode() + b'\n'
             path = self.args.output / 'runner.json'
             temporary = path.with_suffix('.tmp')
@@ -344,15 +383,20 @@ class Lab:
         command = shlex.join(helper)
         profile.write_text(f'[profile renewal]\nregion={REGION}\ncredential_process=exec {command}\n')
         env = dict(self.environment('renewal'), AWS_CONFIG_FILE=str(profile), AWS_EC2_METADATA_DISABLED='true')
-        with log_path.open('w') as log:
-            process = subprocess.Popen([str(self.args.binary), 'run', '-c', str(conf), '-f', str(query)],
-                                       stdout=log, stderr=subprocess.STDOUT, env=env)
-            try:
-                yield process, log_path
-            finally:
-                if process.poll() is None:
-                    process.kill()
-                    process.wait()
+        args = self.args
+        private = [args.account, args.bucket, args.serverless, args.standard, args.copier_role, str(args.output.parent)]
+        for connection in self.connections:
+            private.extend(broker.rsplit(':', 1)[0] for broker in connection['bootstrap.servers'].split(','))
+        process = self.copiers[name] = Copier([str(args.binary), 'run', '-c', str(conf), '-f', str(query)],
+                                              log_path, credentials, env, private, self.save)
+        Thread(target=process.save_receipt, daemon=True).start()
+        try:
+            yield process, log_path
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            process.gone.wait(5)
 
     def denied(self, result):
         src = self.make_topic(0, 'denied-in')
@@ -417,33 +461,7 @@ class Lab:
             self.check(recovery, lambda: reboot.run(recovery), 'reboot')
             for task in background + copies:
                 task.result()
-        a, b, control = (stream.result for stream in streams)
-        renewal = result['renewal'] = dict(status='inconclusive')
-        completed = result['reboot'].get('completed_at')
-        expiries = [stream.expiry for stream in streams]
-        if completed and all(expiries):
-            cutoff = min(expiries) - timedelta(seconds=EXPIRY_MARGIN_SECONDS)
-            renewal['reboot_deadline'] = cutoff.isoformat()
-            renewal['reboot_completed_in_time'] = datetime.fromisoformat(completed) <= cutoff
-        if renewal.get('reboot_completed_in_time') and all(
-                stream['renewal']['status'] == 'passed' for stream in (a, b, control)):
-            renewal['status'] = 'passed'
-        outcomes = [a, b, control, result['reboot']]
-        if any(case['status'] == 'failed' for case in outcomes):
-            raise CheckFailure('a sustained copy, negative control or reboot check failed')
-        if result['reboot']['status'] == 'passed':
-            for stream in streams[:2]:
-                if stream.result['status'] == 'passed':
-                    direction = result['reboot']['directions'][stream.name]
-                    try:
-                        stream.result['max_healthy_progress_gap_seconds'] = verify_live_progress(
-                            stream.result['progress_samples'], MAX_PROGRESS_GAP_SECONDS,
-                            [(window.started_at, result['reboot']['request_at']),
-                             (direction['healthy']['at'], window.ends_at)])
-                    except Inconclusive as error:
-                        stream.result.update(status='inconclusive', reason=str(error))
-        if any(case['status'] == 'inconclusive' for case in outcomes) or renewal['status'] != 'passed':
-            raise Inconclusive('the sustained run lacked input, recovery or renewal evidence')
+        judge(result, streams, window)
 
     def prepare_stream(self, stack, result, name, side):
         report = result[name] = dict(source_cluster=self.cluster_ids[side],
@@ -600,11 +618,7 @@ class Exposure:
         return 'ends' in sample and None not in sample['ends']
 
     def credentials(self):
-        path = self.lab.private / (self.name + '-credentials') / 'credential-events.jsonl'
-        if not path.exists():
-            return []
-        # The subprocess may still be writing the last line.
-        events = [json.loads(line) for line in path.read_text().splitlines(keepends=True) if line.endswith('\n')]
+        events = credential_events(self.lab.private / (self.name + '-credentials'))
         return [row for row in events if all(row[key] == value for key, value in self.process_id.items())]
 
     def delivered_since(self, cutoff):
@@ -695,6 +709,7 @@ class Exposure:
         finally:
             self.workload.thread.join()
             self.result['input'] = self.workload.report()
+            self.result['load'] = self.workload.load()
         if self.frozen:
             self.check_control()
         else:
@@ -833,6 +848,7 @@ class Reboot:
             directions[stream.name] = dict(partition=p, before=observed[p], before_delivery=stream.last[p],
                                            before_committed=stream.last_sample['committed'])
         self.window.start_burst()
+        self.record_coordinators(result)
         try:
             operation = self.lab.msk.reboot_broker(ClusterArn=self.lab.args.standard,
                                                    BrokerIds=[str(broker)])['ClusterOperationArn']
@@ -849,6 +865,29 @@ class Reboot:
             result.update(burst_offset_seconds=round(burst_start - self.window.started, 3),
                           burst_seconds=round(burst_end - burst_start, 3))
         raise Inconclusive('reboot lacked an observed effect and verified recovery on both affected partitions')
+
+    def record_coordinators(self, result):
+        # Lookups finish in the background so they cannot delay the reboot or its observations.
+        # Look up only before requesting the reboot. A lookup that times out can later abort this process:
+        # https://github.com/confluentinc/librdkafka/issues/4605
+        def finish(stream, record, future):
+            try:
+                coordinator = future.result().coordinator.id
+            except Exception:
+                return
+            # A reads from Serverless, whose broker IDs are unrelated to the rebooted Standard broker.
+            record.update(status='observed', broker=coordinator,
+                          rebooted=stream.side == 1 and coordinator == result['broker'])
+
+        for stream in self.streams:
+            record = dict(status='unavailable', broker=None, rebooted=None)
+            result.setdefault('coordinators', {})[stream.name] = dict(at_request=record)
+            try:
+                future = self.lab.admin[stream.side].describe_consumer_groups(
+                    [stream.group], request_timeout=10)[stream.group]
+                future.add_done_callback(partial(finish, stream, record))
+            except Exception:
+                continue
 
     def select(self, observations):
         candidates = []
@@ -935,6 +974,9 @@ def main():
             subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() != args.harness_commit or
             subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=all'], text=True).strip()):
         raise CheckFailure('runner binary or clean checkout differs from the verified plan')
+    # This process keeps every record in memory until it exits. Full collections can pause the input producers
+    # long enough to miss the load target. Reference counting still frees objects that are not in cycles.
+    gc.disable()
     return 0 if Lab(args).run() else 1
 
 

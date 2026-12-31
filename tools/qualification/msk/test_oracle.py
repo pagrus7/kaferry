@@ -1,18 +1,22 @@
 """Protect the evidence checks against false passes."""
 
+from datetime import datetime
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tools.qualification.broker_probe import ArchiveMessage
-from tools.qualification.msk import __main__ as controller
+from tools.qualification.msk import __main__ as controller, workload as workload_module
+from tools.qualification.msk.copier import summarize_log
+from tools.qualification.msk.crash import explain
 from tools.qualification.msk.oracle import (
     SMOKE_COUNTS, CheckFailure, Inconclusive, affected, check_smoke, destination_write_denied,
     reconcile_stream, renewal_proof, resume_assignments, verify_live_progress, verify_progress,
 )
-from tools.qualification.msk.workload import Exposure, row
+from tools.qualification.msk.workload import SECONDS, Exposure, Input, Window, judge, row
 
 
 def time_at(minute):
@@ -157,12 +161,124 @@ class EvidenceTests(unittest.TestCase):
                 with self.assertRaisesRegex(CheckFailure, 'changed bytes'):
                     stream.check_control()
 
+    def test_load_dip_keeps_record_checks_but_cannot_pass(self):
+        missed = dict(offset_seconds=10, submitted=94, expected=100)
+        for dip, load in ((5, dict(status='met', missed_intervals=[])),
+                          (6, dict(status='missed', missed_intervals=[missed]))):
+            with self.subTest(dip=dip):
+                # Given three completed copies, with one short input interval on A
+                window = Window()
+                streams = []
+                for name in 'abc':
+                    workload = Input(None, 'src')
+                    workload.window, workload.rate, workload.burst = window, 10, False
+                    workload.rate_buckets.update({bucket: 100 for bucket in range(SECONDS // 10)})
+                    workload.rate_buckets[1] -= dip if name == 'a' else 0
+                    workload.thread = Mock(is_alive=lambda: False)
+                    workload.finished_at, workload.elapsed_seconds = time_at(20), SECONDS
+                    workload.acknowledged = {n: row(n) for n in range(sum(workload.rate_buckets.values()))}
+                    result = dict(renewal=dict(status='passed'), progress_samples=[])
+                    stream = Exposure(None, result, workload, None, None, 'src', 'dst', name, 'group', 0)
+                    stream.expiry = datetime.fromisoformat(time_at(15))
+                    streams.append(stream)
+
+                # When each stream finishes its record checks
+                for stream in streams:
+                    with patch.object(stream, 'check_control' if stream.frozen else 'drain_and_resume') as record_checks:
+                        stream.run()
+                    record_checks.assert_called_once_with()
+                    stream.result['status'] = 'passed'
+                self.assertEqual(streams[0].result['load'], load)
+
+                # Then the short interval still makes the sustained case inconclusive
+                healthy = dict(healthy=dict(at=time_at(8)))
+                case = dict(reboot=dict(status='passed', request_at=time_at(3), completed_at=time_at(7),
+                                        directions=dict(a=healthy, b=healthy)))
+                with patch.object(workload_module, 'verify_live_progress', return_value=30):
+                    if dip == 5:
+                        judge(case, streams, window)
+                    else:
+                        with self.assertRaisesRegex(Inconclusive, 'lacked input'):
+                            judge(case, streams, window)
+                        self.assertIn('missed the load target', streams[0].result['reason'])
+                self.assertEqual([stream.result['status'] for stream in streams],
+                                 ['passed' if dip == 5 else 'inconclusive', 'passed', 'passed'])
+
     def test_source_authorization_does_not_count_as_denied_produce(self):
         logs = '{"msg":"copy summary","submitted":1,"confirmed":0}\n'
         error = 'TOPIC_AUTHORIZATION_FAILED: Not authorized to access topics.'
         self.assertTrue(destination_write_denied(logs + error))
         self.assertFalse(destination_write_denied(logs + 'poll source: ' + error))
         self.assertFalse(destination_write_denied(error))
+
+    def test_copier_log_summary_keeps_kafka_errors_without_private_values(self):
+        # Given a copier log with private values in event fields and in plain text
+        account, bucket, work = '123456789012', 'evidence-bucket', '/var/tmp/kaferry-msk-20261201000000'
+        role = f'arn:aws:iam::{account}:role/run-copier'
+        # Assembled here so that secret scanners do not report the source.
+        token = 'IQoJ' + 'b3JpZ2lu/' * 6
+        access_key = 'ASIA' + 'EXAMPLE1' * 2
+        broker = 'b-1.run.abc123.c2.kafka.us-east-1.amazonaws.com'
+        serverless = 'boot-x1y2.c1.kafka-serverless.us-east-1.amazonaws.com'
+        private = [account, bucket, role, 'arn:', broker, serverless, 'amazonaws', '10.20.0.15', 'fd00:12::a4',
+                   'ip-10-20-0-15', access_key, token, token[:20], work, 'aws-config', 'private-topic']
+        reason = 'NOT_COORDINATOR: This is not the correct coordinator.'
+        warning = 'progress not saved; copying continues and the save will be retried'
+        events = [dict(time=time_at(2), level='WARN', msg=warning, partitions=4, reason=text, topic='private-topic')
+                  for text in (reason, f'unable to dial: dial tcp: lookup {broker} on 10.20.0.2:53: no such host',
+                               'dial tcp [fd00:12::a4]:9098: i/o timeout', 'dial tcp [::ffff:10.20.0.15]:9098: EOF')]
+        lines = [json.dumps(event) for event in events * 6] + [
+            f'open {work}/private/a-credentials/aws-config: permission denied for {access_key}',
+            f'User: arn:aws:sts::{account}:assumed-role/run-fixture/i-0abc is not authorized to perform: sts:AssumeRole on {role}',
+            f'Post "https://sts.us-east-1.amazonaws.com/?Token={token}": x509 {token} from ip-10-20-0-15 in {bucket}',
+            f'poll source: unable to dial: dial tcp 10.20.0.15:9098: connect: connection reset by peer ({serverless}:9098)',
+            'save progress: NOT_ENOUGH_REPLICAS_AFTER_APPEND: ' + reason]
+
+        # When the log is summarized with the values the harness knows, or by pattern alone
+        for known in ([account, bucket, role, broker, work], [bucket]):
+            with self.subTest(known=len(known)):
+                summary = summarize_log('\n'.join(lines), known)
+                receipt = json.dumps(summary)
+
+                # Then the errors, times and counts remain without any private value
+                for value in private:
+                    self.assertNotIn(value, receipt)
+                self.assertEqual(summary['problems']['first'][0],
+                                 dict(time=time_at(2), level='WARN', msg=warning, partitions=4, reason=reason))
+                self.assertEqual(summary['last_error']['first'][-1], dict(text=lines[-1]))
+                self.assertIn('connect: connection reset by peer', summary['last_error']['first'][-2]['text'])
+                self.assertEqual(summary['warning_counts'], {warning: 24})
+                self.assertEqual(summary['problems']['dropped'], 9)
+                self.assertEqual(len(summary['last_lines']), 10)
+
+                # And a panic keeps its cause when a long trace follows it
+                trace = [f'\t{work}/release-source/src/main.go:{number} +0x1d' for number in range(30)]
+                panic = summarize_log('\n'.join([*lines[:24], 'panic: assignment to entry in nil map', *trace]), known)
+                self.assertEqual(panic['last_error']['first'][0]['text'], 'panic: assignment to entry in nil map')
+                self.assertNotIn(work, json.dumps(panic))
+
+    def test_crash_report_keeps_the_cause_without_private_values(self):
+        with TemporaryDirectory() as directory:
+            # Given an unfinished receipt and output with the cause between client logs and thread stacks
+            receipt, log = Path(directory, 'runner.json'), Path(directory, 'output.log')
+            receipt.write_text('{"status": "running", "cases": {}}')
+            log.write_text('old\n' * 50 + '%3|FAIL| b-1.example.kafka.us-east-1.amazonaws.com:9098/1: Disconnected\n'
+                           "python: Assertion `eonce->refcnt > 0' failed.\nFatal Python error: Aborted\n"
+                           + f'  File "{Path.cwd()}/tools/qualification/msk/workload.py", line 7 in poll\n' * 100)
+
+            # When the runner reports that the harness was aborted
+            report = explain(receipt, log, ['private-bucket'], 134)
+
+            # Then the receipt keeps the cause and a bounded stack, and hides the broker
+            output = report['workload_exit']['output']
+            self.assertEqual((report['status'], report['workload_exit']['exit_code'], len(output)), ('running', 134, 60))
+            self.assertIn("python: Assertion `eonce->refcnt > 0' failed.", output)
+            self.assertIn('  File "msk/workload.py", line 7 in poll', output)
+            self.assertNotIn('amazonaws', json.dumps(output))
+
+            # And a receipt the harness finished stays as it is
+            receipt.write_text('{"status": "failed", "finished_at": "2026-01-01T00:00:00+00:00"}')
+            self.assertIsNone(explain(receipt, log, [], 1))
 
     def test_empty_rerun_must_assign_the_verified_positions(self):
         assignments = [dict(partition=p, position=10) for p in range(4)]
