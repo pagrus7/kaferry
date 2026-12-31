@@ -86,7 +86,7 @@ To include the local Kafka playground in an integration run, set `KAFERRY_QUICKS
 
 Tests of the system-test harness use the `harness` build tag and run through `make harness`. Shared helpers remain available to broker tests. The real zombie-worker broker scenario runs separately in replicated qualification.
 
-For broker matrices, endurance runs and retained evidence, use the [qualification guide](docs/design/qualification.md). Add `ci:performance` for PR performance checks; re-add it to rerun. To compare revisions locally, use the [comparison command](docs/design/qualification.md#paired-performance).
+For broker matrices, endurance runs and retained evidence, use the [qualification guide](docs/design/qualification.md). To compare the performance of two revisions, use the [comparison command](docs/design/qualification.md#paired-performance).
 
 ## Submit a change
 
