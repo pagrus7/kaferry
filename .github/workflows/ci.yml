@@ -187,7 +187,7 @@ jobs:
       - name: Verify source installation
         run: python3 -m tools.ci.ci source-install python3 -m tools.release.install_smoke
       - name: Publish Go coverage
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         continue-on-error: true # The OIDC token request can fail before the uploader runs.
         with:
           files: build-results/coverage.out
@@ -255,7 +255,7 @@ jobs:
           echo "Go statement coverage: $(tail -n 1 build-results/coverage.txt | awk '{print $NF}')" >> "$GITHUB_STEP_SUMMARY"
           go tool cover -html=build-results/coverage.out -o=build-results/coverage.html
       - name: Publish Go coverage
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         continue-on-error: true
         with:
           files: build-results/coverage.out
@@ -274,7 +274,7 @@ jobs:
         run: python3 -m tools.ci.ci quickstart go test -count=1 -json -race -tags=integration -coverpkg=./... -coverprofile=build-results/quickstart-coverage.out -run '^TestKafkaQuickStart$' ./src/tests/system
       - run: python3 -m tools.ci.suites verify quickstart build-results/quickstart.log
       - name: Publish quick-start Go coverage
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         continue-on-error: true
         with:
           files: build-results/quickstart-coverage.out
