@@ -216,7 +216,7 @@ def resolve_run(args, receipt):
     receipt.update(command=list(map(str, command)), expected_tests=expected)
     if needs_brokers:
         receipt.update(fixture_project=project, fixture_brokers=[env['KAFKA_TEST_BROKERS'], env['KAFKA_TEST_DEST_BROKERS']])
-    timeout = 1800
+    timeout = getattr(args, 'cloud_timeout', 1800) if args.suite == 'cloud' else 1800
     if args.suite in STREAMING_SUITES:
         timeout = args.duration + SOAK_DRAIN_SECONDS + 300
     elif args.suite == 'recovery':
@@ -506,8 +506,9 @@ def report(directory, tier):
     return 0 if passed else 1
 
 
-def main(argv=None):
+def main(argv=None, *, cloud_timeout=1800):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.set_defaults(cloud_timeout=cloud_timeout)
     sub = parser.add_subparsers(dest='action', required=True)
     setup = sub.add_parser('setup', help='install independent checker into a checkout-local virtual environment')
     setup.add_argument('--cloud', action='store_true', help='also install the AWS IAM signer')
@@ -585,12 +586,16 @@ def main(argv=None):
     return 0
 
 
-if __name__ == '__main__':
+def cli(*, cloud_timeout=1800):
     def stop(signum, frame):
         raise KeyboardInterrupt()
     signal.signal(signal.SIGTERM, stop)
     try:
-        sys.exit(main())
+        return main(cloud_timeout=cloud_timeout)
     except (OSError, ValueError, RuntimeError, KeyboardInterrupt) as error:
         print(str(error) or 'qualification interrupted', file=sys.stderr)
-        sys.exit(1)
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(cli())
