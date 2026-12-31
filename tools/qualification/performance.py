@@ -123,7 +123,7 @@ def execute(base, head, pairs, counts, archives=False, archive_payload="random")
         return report
     finally:
         if not report['compatible']:
-            report.setdefault('unavailable', 'Measurements are incomplete and do not update the baseline.')
+            report.setdefault('unavailable', 'Measurements are incomplete; no ratios are reported.')
             report['workloads'] = {}
         (directory / 'performance.json').write_text(json.dumps(report, indent=2) + '\n')
         rows = ['## Paired performance', '', f'Base `{base}` · Head `{head}` · {report["phase"]}', '',

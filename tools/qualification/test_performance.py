@@ -1,4 +1,4 @@
-"""Only complete, compatible workload results can become comparison data."""
+"""Only complete, compatible workload results are reported as ratios."""
 
 from contextlib import chdir, redirect_stdout
 import io

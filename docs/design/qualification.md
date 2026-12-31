@@ -154,9 +154,9 @@ KAFKA_TEST_BROKERS=127.0.0.1:19092 \
   sh tools/qualification/performance_run.sh origin/main HEAD --pairs 6 --archives
 ```
 
-The script warms up the binaries, alternates which runs first, reports the median ratio and pair range, and stops the brokers afterwards. Both revisions must support the chosen workloads. Archive comparisons require Avro support. Results are written to `build-results/`. They describe that host and workload; no CI job runs this comparison or gates merges on it.
+The script builds both revisions from their commits, so uncommitted changes are not measured. It warms up the binaries, alternates which runs first and reports the median ratio and pair range. It starts the local test brokers and stops them when it exits, including brokers that were already running from `make broker`. Both revisions must support the chosen workloads. Archive comparisons require Avro support.
 
-To measure noise on a host, compare a revision with itself, for example `HEAD HEAD`. Review at least 20 such runs before drawing conclusions from small differences.
+Results describe that host and workload. Each run replaces `build-results/performance.json`; copy it elsewhere to keep it. To measure a host's noise, compare a revision with itself, for example `HEAD HEAD`, several times. Treat differences within that range as noise.
 
 ## Published-version contracts
 
