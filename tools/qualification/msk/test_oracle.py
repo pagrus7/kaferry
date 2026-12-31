@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 from tools.qualification.broker_probe import ArchiveMessage
 from tools.qualification.msk import __main__ as controller, workload as workload_module
 from tools.qualification.msk.copier import summarize_log
+from tools.qualification.msk.crash import explain
 from tools.qualification.msk.oracle import (
     SMOKE_COUNTS, CheckFailure, Inconclusive, affected, check_smoke, destination_write_denied,
     reconcile_stream, renewal_proof, resume_assignments, verify_live_progress, verify_progress,
@@ -255,6 +256,29 @@ class EvidenceTests(unittest.TestCase):
                 panic = summarize_log('\n'.join([*lines[:24], 'panic: assignment to entry in nil map', *trace]), known)
                 self.assertEqual(panic['last_error']['first'][0]['text'], 'panic: assignment to entry in nil map')
                 self.assertNotIn(work, json.dumps(panic))
+
+    def test_crash_report_keeps_the_cause_without_private_values(self):
+        with TemporaryDirectory() as directory:
+            # Given an unfinished receipt and output with the cause between client logs and thread stacks
+            receipt, log = Path(directory, 'runner.json'), Path(directory, 'output.log')
+            receipt.write_text('{"status": "running", "cases": {}}')
+            log.write_text('old\n' * 50 + '%3|FAIL| b-1.example.kafka.us-east-1.amazonaws.com:9098/1: Disconnected\n'
+                           "python: Assertion `eonce->refcnt > 0' failed.\nFatal Python error: Aborted\n"
+                           + f'  File "{Path.cwd()}/tools/qualification/msk/workload.py", line 7 in poll\n' * 100)
+
+            # When the runner reports that the harness was aborted
+            report = explain(receipt, log, ['private-bucket'], 134)
+
+            # Then the receipt keeps the cause and a bounded stack, and hides the broker
+            output = report['workload_exit']['output']
+            self.assertEqual((report['status'], report['workload_exit']['exit_code'], len(output)), ('running', 134, 60))
+            self.assertIn("python: Assertion `eonce->refcnt > 0' failed.", output)
+            self.assertIn('  File "msk/workload.py", line 7 in poll', output)
+            self.assertNotIn('amazonaws', json.dumps(output))
+
+            # And a receipt the harness finished stays as it is
+            receipt.write_text('{"status": "failed", "finished_at": "2026-01-01T00:00:00+00:00"}')
+            self.assertIsNone(explain(receipt, log, [], 1))
 
     def test_empty_rerun_must_assign_the_verified_positions(self):
         assignments = [dict(partition=p, position=10) for p in range(4)]

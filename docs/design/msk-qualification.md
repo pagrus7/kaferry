@@ -77,6 +77,7 @@ To explain a copier that exits or misbehaves, read these `runner.json` entries. 
   - `credential_events` lists each response the credential helper prepared for the copier: which credentials (`generation`), when the helper obtained them, when they expire and when it started sending them (`returned_at`). The last response may not have reached a copier that was exiting. It never includes the credentials. If the events cannot be read, it holds `unavailable` with the error type.
   - If the runner stops before the harness finishes, an entry can still say `running`. It describes the copier at `recorded_at`, when the receipt was last saved.
 - `cases.sustained.reboot.coordinators` gives the broker that coordinated each of the A and B groups when the reboot was requested (`at_request`). `rebooted` says whether it was the rebooted broker. A's group is on Serverless, so it is never marked as rebooted. A failed lookup has the status `unavailable` and null values.
+- `workload_exit` appears only if the harness process itself stopped before finishing the receipt, for example after a crash. It has the process's `exit_code` and the end of its output, including the stack of each Python thread after a fatal error. An exit code above 128 is 128 plus the number of the signal that ended it.
 
 The log entries keep Kafka error text and selected event fields. Broker hostnames, IP addresses, ARNs, the account ID, the bucket name, access keys, tokens and local paths become placeholders such as `<host>`.
 

@@ -62,9 +62,17 @@ def qualification_script(outputs, config, receipt):
     command = ['-m', 'tools.qualification.msk.workload', '--binary', '../kaferry', '--output', '../evidence']
     for name, value in args.items():
         command.extend(('--' + name.replace('_', '-'), value))
+    explain = ['-m', 'tools.qualification.msk.crash', '../evidence/runner.json', '../private-qualification.log',
+               *(args[name] for name in ('bucket', 'run_id', 'account', 'serverless', 'standard', 'copier_role'))]
     return shell(receipt['run_id'], 'qualification') + f'''exec > "$work/private-qualification.log" 2>&1
 export PATH="$work/go/bin:$PATH" GOTOOLCHAIN=local
 cd "$work/harness"
-.cache/qualification/venv-3.11/bin/python {shlex.join(command)}
+python=.cache/qualification/venv-3.11/bin/python
+status=0
+"$python" -X faulthandler {shlex.join(command)} || status=$?
+if [ "$status" != 0 ]; then
+  "$python" {shlex.join(explain)} "$status" || true
+  (exit "$status")
+fi
 echo 'MSK qualification finished' >&3
 '''
