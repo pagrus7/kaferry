@@ -61,12 +61,16 @@ jobs:
           python3 -m tools.ci.ci build make build
           echo "KAFERRY_TEST_BINARY=$PWD/bin/kaferry" >> "$GITHUB_ENV"
       - name: Start plain Kafka fixtures
-        if: contains(fromJSON('["integration","load","soak","capture","endurance","fault"]'), matrix.suite)
+        if: contains(fromJSON('["integration","load","soak","capture","endurance","fault","throughput-bounded","throughput-scaling"]'), matrix.suite)
         run: python3 -m tools.ci.ci broker make broker
       - name: Install independent fault observer
         if: matrix.suite == 'fault'
         run: python3 -m tools.qualification.qualify setup
+      - name: Measure release throughput
+        if: startsWith(matrix.suite, 'throughput-')
+        run: python3 -m tools.qualification.performance qualify "${SUITE#throughput-}"
       - name: Run suite
+        if: "!startsWith(matrix.suite, 'throughput-')"
         run: python3 -m tools.ci.suites ci "$SUITE"
       - name: Previous successful measurements
         if: always() && inputs.history
@@ -76,7 +80,7 @@ jobs:
       - name: Reject source rebuilds in archive tests
         if: always() && inputs.artifact != ''
         run: test ! -e bin/kaferry
-      - if: always() && contains(fromJSON('["integration","load","soak","capture","endurance","fault"]'), matrix.suite)
+      - if: always() && contains(fromJSON('["integration","load","soak","capture","endurance","fault","throughput-bounded","throughput-scaling"]'), matrix.suite)
         run: |
           mkdir -p build-results
           docker compose -f src/tests/compose.yaml -p kaferry-compat --profile cross-cluster logs --no-color > build-results/brokers.log

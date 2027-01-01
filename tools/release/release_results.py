@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 
 from tools.qualification.qualify import verify_release
+from tools.qualification import throughput, fixtures
 from tools.ci.suites import LOAD_PROFILES
 
 
@@ -78,7 +79,30 @@ def recorded_workload(workload):
     return normalized
 
 
-def collect(evidence, archive, matrix, commit, version):
+def release_throughput(evidence, measurements, commit, digest):
+    cases, environments = {}, {}
+    for suite, expected in throughput.SUITES.items():
+        path = evidence / f'qualification-throughput-{suite}' / 'throughput.json'
+        report = json.loads(path.read_text())
+        env = report['environment']
+        if (env['commit'] != commit or env['binary_sha256'] != digest or env['working_tree_dirty'] is not False
+                or env['system'] != 'Linux' or env['machine'] != 'x86_64' or set(report['cases']) != set(expected)):
+            raise ValueError(f'{suite}: incomplete throughput evidence or wrong platform, commit or executable')
+        fixtures.validate_fixture_images(env['broker_images'])
+        environments[suite] = env
+        for case in expected:
+            cases[case] = throughput.validate(case, report['cases'][case], digest)
+    for case, test in throughput.OVERLAP.items():
+        item, = (row for row in measurements if row['suite'] == 'load' and row['test'] == test)
+        cases[case] = throughput.validate(case, item, digest)
+    for case in throughput.SCALING:
+        row = cases[case]
+        row['speedup'] = row['records_per_second'] / cases['workers-1']['records_per_second']
+        row['efficiency'] = row['speedup'] / row['scenario']['workers']
+    return dict(version=1, environments=environments, cases=cases)
+
+
+def collect(evidence, archive, matrix, commit, version, require_throughput=False):
     if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:[.-][A-Za-z0-9.-]+)?', version):
         raise ValueError('invalid release version')
     verify_release(matrix, archive, commit)
@@ -137,12 +161,15 @@ def collect(evidence, archive, matrix, commit, version):
                 if recorded_workloads or test.removeprefix('TestLoadBoundedKafkaCopy/') not in LOAD_PROFILES} | {('soak', SOAK)}
     if not required <= seen or not environments['soak'].get('soak_duration'):
         raise ValueError('required load or soak measurements are missing')
-    return {'schema': 1, 'version': version, 'source_commit': commit,
+    report = {'schema': 1, 'version': version, 'source_commit': commit,
             'binary_sha256': digest, 'platform': 'linux-amd64',
             'environments': environments, 'measurements': measurements,
             'compatibility': [{key: case[key] for key in
                 ('id', 'suite', 'source_version', 'destination_version', 'status')}
                 for case in document['cases']]}
+    if require_throughput or any(evidence.glob('qualification-throughput-*')):
+        report['throughput'] = release_throughput(evidence, measurements, commit, digest)
+    return report
 
 
 def markdown(report):
@@ -168,6 +195,18 @@ def markdown(report):
         label = LOAD_CASES.get(item['test'], item['test'])
         rows.append(f'| {item["suite"]} / {label} | {item["workload"]["name"]} | {item["records"]:,} | '
                     f'{item["records_per_second"]:,.0f} | {item["sampled_peak_rss_bytes"] / (1 << 20):.1f} |')
+    if 'throughput' in report:
+        rows += ['', '## Throughput by workload', '',
+                 'Bounded copies include startup and shutdown. Backlogged rates cover a 30-second output window '
+                 'after warm-up. CPU covers all verified records over the full process lifetime. '
+                 'MiB counts keys, values and headers before compression. Speedup uses the one-worker control.', '',
+                 '| Case | Timing | Records/s | MiB/s | CPU s/million | Peak sampled RSS MiB | Speedup |',
+                 '| --- | --- | ---: | ---: | ---: | ---: | ---: |']
+        for name, item in report['throughput']['cases'].items():
+            timing = 'Backlogged' if item.get('samples') else 'Bounded'
+            speedup = f"{item['speedup']:.2f}×" if 'speedup' in item else '—'
+            rows.append(f"| {name} | {timing} | {item['records_per_second']:,.0f} | {item['mib_per_second']:.2f} | "
+                        f"{item['cpu_seconds_per_million']:.2f} | {item['sampled_peak_rss_bytes'] / (1 << 20):.1f} | {speedup} |")
     rows += ['', '## Environments', '']
     for suite, env in report['environments'].items():
         rows.append(f'- {suite}: {env["platform"]}; {env["go"]}; started {env["started_at"]}.')
@@ -178,8 +217,8 @@ def markdown(report):
     return '\n'.join(rows)
 
 
-def write_results(evidence, archive, matrix, commit, version, output):
-    report = collect(evidence, archive, matrix, commit, version)
+def write_results(evidence, archive, matrix, commit, version, output, require_throughput=False):
+    report = collect(evidence, archive, matrix, commit, version, require_throughput)
     contents = {'release-results.json': json.dumps(report, indent=2, sort_keys=True) + '\n',
                 'release-results.md': markdown(report)}
     output.mkdir(parents=True, exist_ok=True)
@@ -197,5 +236,6 @@ if __name__ == '__main__':
     parser.add_argument('commit')
     parser.add_argument('version')
     parser.add_argument('output', type=Path)
+    parser.add_argument('--require-throughput', action='store_true')
     args = parser.parse_args()
-    write_results(args.evidence, args.archive, args.matrix, args.commit, args.version, args.output)
+    write_results(args.evidence, args.archive, args.matrix, args.commit, args.version, args.output, args.require_throughput)

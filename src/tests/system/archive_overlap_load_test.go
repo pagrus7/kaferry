@@ -50,8 +50,10 @@ func TestLoadArchiveOverlap(t *testing.T) {
 				value := string(record.Value)
 				require.False(t, seen[value])
 				seen[value] = true
+				report.LogicalBytes += int64(len(record.Value))
 			})
 			require.Len(t, seen, 16000)
+			report.VerifiedRecords = len(seen)
 			t.Logf("cache=%d records/s=%.0f elapsed=%.3fs cpu=%.3fs RSS=%.1fMiB", blocks, report.RecordsPerSecond, report.ElapsedSeconds, report.ChildCPUSeconds, float64(report.SampledPeakRSSBytes)/(1<<20))
 		})
 	}

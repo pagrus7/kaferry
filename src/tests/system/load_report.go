@@ -13,8 +13,23 @@ import (
 	"testing"
 )
 
+type throughputSample struct {
+	Seconds float64  `json:"seconds"`
+	Output  []int64  `json:"output"`
+	Input   []int64  `json:"input"`
+	Saved   []int64  `json:"saved"`
+	Owners  []string `json:"owners"`
+	RSS     int64    `json:"rss_bytes"`
+}
+
 // Reports are optional build artifacts, never part of the archive or CLI API.
 type loadReport struct {
+	SaveCount                uint64             `json:"save_count,omitempty"`
+	SaveSeconds              float64            `json:"save_seconds,omitempty"`
+	Scenario                 json.RawMessage    `json:"scenario,omitempty"`
+	LogicalBytes             int64              `json:"logical_bytes,omitempty"`
+	VerifiedRecords          int                `json:"verified_records,omitempty"`
+	Samples                  []throughputSample `json:"samples,omitempty"`
 	Endurance                *enduranceEvidence `json:"endurance,omitempty"`
 	Workload                 workloadProfile    `json:"workload"`
 	SourceCompressionRecords map[string]int64   `json:"source_compression_records,omitempty"`

@@ -1,0 +1,83 @@
+//go:build integration && load
+
+package compat
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	collector "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
+	"google.golang.org/protobuf/proto"
+)
+
+// Keep the last cumulative histogram for each worker. A retry or periodic
+// export must not count a progress save twice.
+func saveReceiver(t *testing.T, r *loadReport, workers int) string {
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(name, "OTEL_") {
+			t.Setenv(name, "")
+			require.NoError(t, os.Unsetenv(name))
+		}
+	}
+	type total struct {
+		count   uint64
+		seconds float64
+	}
+	var mu sync.Mutex
+	latest := map[string]total{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var batch collector.ExportMetricsServiceRequest
+		data, err := io.ReadAll(http.MaxBytesReader(w, req.Body, 1<<20))
+		if err != nil || proto.Unmarshal(data, &batch) != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		for _, resource := range batch.ResourceMetrics {
+			id := ""
+			for _, a := range resource.GetResource().GetAttributes() {
+				if a.Key == "service.instance.id" {
+					id = a.Value.GetStringValue()
+				}
+			}
+			for _, scope := range resource.ScopeMetrics {
+				for _, metric := range scope.Metrics {
+					if id == "" || metric.Name != "kaferry.progress.save.duration" {
+						continue
+					}
+					for _, dp := range metric.GetHistogram().GetDataPoints() {
+						if dp.Count > latest[id].count {
+							latest[id] = total{dp.Count, dp.GetSum()}
+						}
+					}
+				}
+			}
+		}
+		w.Header().Set("Content-Type", "application/x-protobuf")
+	}))
+	t.Cleanup(func() {
+		server.Close()
+		if t.Failed() {
+			return
+		}
+		require.Len(t, latest, workers, "missing progress-save histograms")
+		for _, s := range latest {
+			r.SaveCount += s.count
+			r.SaveSeconds += s.seconds
+		}
+	})
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", server.URL+"/v1/metrics")
+	t.Setenv("OTEL_METRIC_EXPORT_INTERVAL", "600000")
+	config := filepath.Join(t.TempDir(), "worker.toml")
+	require.NoError(t, os.WriteFile(config, []byte("[metrics]\nenabled=true\n"), 0600))
+	return config
+}
