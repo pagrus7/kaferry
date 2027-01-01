@@ -154,9 +154,9 @@ KAFKA_TEST_BROKERS=127.0.0.1:19092 \
   sh tools/qualification/performance_run.sh origin/main HEAD --pairs 6 --archives
 ```
 
-The wrapper cleans up after each comparison. [Performance CI](../../.github/workflows/performance.yml) warms up the binaries, alternates which runs first and reports the median ratio and pair range. Both revisions must support the chosen workloads. Archive comparisons require Avro support. The retained results describe that runner and workload, without a merge gate.
+The script builds both kaferry binaries from their commits, so uncommitted product changes are not measured; the workloads come from the current checkout. It warms up the binaries, alternates which runs first and reports the median ratio and pair range. It starts the local test brokers and stops them when it exits, including brokers that were already running from `make broker`. Both revisions must support the chosen workloads. Archive comparisons require Avro support.
 
-Use nightly same-binary calibration to measure noise. Review at least 20 runs before setting `PERFORMANCE_MODE=comparison`. Use `ci:performance` for a PR or supply a base in manual dispatch. Measurements and raw evidence are retained for 30 days.
+Results describe that host and workload. Each run replaces `build-results/performance.json`; copy it elsewhere to keep it. To measure a host's noise, compare a revision with itself, for example `HEAD HEAD`, several times. Treat head/base ratios that fall within the spread of those self-comparisons as noise.
 
 ## Published-version contracts
 
@@ -170,6 +170,11 @@ Run `releases` at the candidate commit with `gh`. It checks the promoted release
 CI skips the promoted release if its commit matches the PR base. New [break IDs](../releases/unreleased.md) select `reject-progress` for PRs and releases outside the catalog. Maintainers declare each break on one unindented `- ` bullet line under `## Upgrade`, with instructions followed by ` <!-- checkpoint-break: unique-id -->` at the end. Keep existing IDs. Use a new ID for each distinct break.
 
 ## Managed-service qualification
+
+For the manual cross-cluster MSK run with IAM renewal and broker recovery, follow
+[Amazon MSK qualification](msk-qualification.md). For each run it creates and
+deletes the clusters and runner inside an AWS sandbox you prepare. The cloud probe below uses
+brokers you provide.
 
 Provision a sandbox and test identity separately; the lab creates/deletes unique topics but never provisions infrastructure. It needs topic-management permissions beyond ordinary copy grants. Keep private JSON outside the repository/evidence directory:
 
@@ -189,7 +194,7 @@ Provision a sandbox and test identity separately; the lab creates/deletes unique
 }
 ```
 
-Use Kaferry connection properties for plain/SCRAM services. IAM also requires `aws_region`, AWS signer dependencies and normal credential discovery. Optional `fixture_source`/`fixture_destination` override independent-client properties, and `replication_factor` overrides broker defaults. Replace bootstrap placeholders and establish access before running:
+Use Kaferry connection properties for plain/SCRAM services. IAM also requires `aws_region`, AWS signer dependencies and normal credential discovery. Optional `fixture_source`/`fixture_destination` override independent-client properties, `fixture_aws_profile` selects an AWS profile for both fixture connections, and `replication_factor` overrides broker defaults. Replace bootstrap placeholders and establish access before running:
 
 ```sh
 python3 -m tools.qualification.qualify setup --cloud
