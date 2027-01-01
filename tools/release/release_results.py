@@ -35,6 +35,7 @@ def recorded_workload(workload):
     random_entropy = 'PCG seeded by record ID and 42'
     variants = {
         'cyclic-v1': {},
+        'overlap-v1': throughput.OVERLAP_PROFILE,
         'near-limit-v1': {'value_bytes_min_max': [999000, 999127],
                           'value_entropy': random_entropy, 'topic_max_message_bytes': 1000000},
         'hot-keys-v1': {'null_key_every': 0, 'zipf_s_v': [1.25, 1]},
@@ -79,11 +80,18 @@ def recorded_workload(workload):
     return normalized
 
 
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError('duplicate throughput measurement or field')
+    return fields
+
+
 def release_throughput(evidence, measurements, commit, digest):
     cases, environments = {}, {}
     for suite, expected in throughput.SUITES.items():
         path = evidence / f'qualification-throughput-{suite}' / 'throughput.json'
-        report = json.loads(path.read_text())
+        report = json.loads(path.read_text(), object_pairs_hook=unique_fields)
         env = report['environment']
         if (env['commit'] != commit or env['binary_sha256'] != digest or env['working_tree_dirty'] is not False
                 or env['system'] != 'Linux' or env['machine'] != 'x86_64' or set(report['cases']) != set(expected)):
@@ -197,7 +205,7 @@ def markdown(report):
                     f'{item["records_per_second"]:,.0f} | {item["sampled_peak_rss_bytes"] / (1 << 20):.1f} |')
     if 'throughput' in report:
         rows += ['', '## Throughput by workload', '',
-                 'Bounded copies include startup and shutdown. Backlogged rates cover a 30-second output window '
+                 'Bounded timing runs from SQL input release through process exit. Backlogged rates cover a 30-second output window '
                  'after warm-up. CPU covers all verified records over the full process lifetime. '
                  'MiB counts keys, values and headers before compression. Speedup uses the one-worker control.', '',
                  '| Case | Timing | Records/s | MiB/s | CPU s/million | Peak sampled RSS MiB | Speedup |',

@@ -44,10 +44,10 @@ Publishing saves `qualification.md` as a checksummed release asset. It identifie
 
 `release-results.md` and `release-results.json` retain the compatibility matrix, observed throughput and every load/soak measurement with its environment. The throughput matrix also requires the bounded, scaling and replicated jobs and both archive-overlap measurements. These assets are generated from passing evidence for the exact Linux AMD64 binary before checksums and publication. [Measurement scope and comparisons](../release-results.md).
 
-To supplement an existing release, download and verify the archive, `compatibility.json` and original `qualification-load`/`qualification-soak` workflow artifacts. Include all three `qualification-throughput-*` artifacts for releases with a throughput matrix. Extract the artifact directories under `EVIDENCE`, then generate and review the reports:
+To supplement an existing release, download and verify the archive, `compatibility.json` and original `qualification-load`/`qualification-soak` workflow artifacts. Include all three `qualification-throughput-*` artifacts for releases with a throughput matrix. Extract the artifact directories under `EVIDENCE`. Omit `--require-throughput` only for a tag that predates the matrix. Generate and review the reports before uploading them.
 
 ```sh
-python3 -m tools.release.release_results EVIDENCE LINUX_AMD64_ARCHIVE COMPATIBILITY_JSON FULL_COMMIT vX.Y.Z OUTPUT
+python3 -m tools.release.release_results --require-throughput EVIDENCE LINUX_AMD64_ARCHIVE COMPATIBILITY_JSON FULL_COMMIT vX.Y.Z OUTPUT
 gh release upload vX.Y.Z OUTPUT/release-results.*
 ```
 

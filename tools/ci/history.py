@@ -33,6 +33,8 @@ def fetch(suite):
 
 def image_ids(value):
     images = json.loads(value) if isinstance(value, str) and value else value
+    if isinstance(images, dict):
+        images = images.values()
     return sorted(image["ID"] for image in images) if images else None
 
 

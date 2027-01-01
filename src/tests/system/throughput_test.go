@@ -26,6 +26,23 @@ type throughputCase struct {
 	Bytes       int `json:"value_bytes"`
 	Count       int `json:"records"`
 	Leaders     int `json:"source_leader_brokers"`
+	Worker      struct {
+		Records     int   `json:"record_cap"`
+		Bytes       int64 `json:"byte_cap"`
+		PartRecords int   `json:"partition_record_cap"`
+		PartBytes   int64 `json:"partition_byte_cap"`
+	} `json:"worker"`
+	Fetch struct {
+		Bytes     int `json:"fetch_bytes"`
+		Partition int `json:"partition_fetch_bytes"`
+		Queue     int `json:"queue_kib"`
+	} `json:"source"`
+	Produce struct {
+		Linger      int    `json:"linger_ms"`
+		Compression string `json:"compression"`
+		Records     int    `json:"queue_records"`
+		Queue       int    `json:"queue_kib"`
+	} `json:"destination"`
 }
 
 type throughputCopy struct {
@@ -41,6 +58,8 @@ type throughputCopy struct {
 }
 
 // TestThroughput is selected one recipe at a time by the qualification driver.
+//
+//kaferry:guarantee caps fidelity output.routing
 func TestThroughput(t *testing.T) {
 	// Given a fresh pair of topics and a fixed, versioned workload.
 	recipe := os.Getenv("KAFERRY_THROUGHPUT_CASE")
@@ -52,7 +71,7 @@ func TestThroughput(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(recipe), &settings))
 	r.Scenario = json.RawMessage(recipe)
 	c := settings.prepare(t, r)
-	config := saveReceiver(t, r, c.Workers)
+	config := c.saveReceiver(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 9*time.Minute)
 	defer cancel()
 	p := producer(t, kgo.MaxBufferedBytes(32<<20))
@@ -101,7 +120,14 @@ func (c *throughputCopy) topics(t *testing.T) {
 	if c.Count == 0 {
 		follow = ", FOLLOW=ON"
 	}
-	c.sql = fmt.Sprintf("WITH CONNECTION default AS ('bootstrap.servers'='%s'), CONNECTION target AS ('bootstrap.servers'='%s') INSERT INTO TOPIC '%s@target' WITH (PARTITIONING=KEY) SELECT * FROM TOPIC '%s' WITH (GROUP='%s'%s)", from, to, c.dst, c.src, c.group, follow)
+	c.sql = fmt.Sprintf(`WITH CONNECTION default AS ('bootstrap.servers'='%s',
+        'fetch.max.bytes'='%d','max.partition.fetch.bytes'='%d','queued.max.messages.kbytes'='%d'),
+        CONNECTION target AS ('bootstrap.servers'='%s','linger.ms'='%d','compression.type'='%s',
+        'queue.buffering.max.messages'='%d','queue.buffering.max.kbytes'='%d')
+        INSERT INTO TOPIC '%s@target' WITH (PARTITIONING=KEY)
+        SELECT * FROM TOPIC '%s' WITH (GROUP='%s'%s)`,
+		from, c.Fetch.Bytes, c.Fetch.Partition, c.Fetch.Queue, to, c.Produce.Linger, c.Produce.Compression,
+		c.Produce.Records, c.Produce.Queue, c.dst, c.src, c.group, follow)
 }
 
 // Assign replicas explicitly so varying leader fan-out leaves replication fixed.
@@ -213,7 +239,7 @@ func equalHeader(a, b kgo.RecordHeader) bool {
 func (settings throughputCase) prepare(t *testing.T, r *loadReport) *throughputCopy {
 	c := &throughputCopy{throughputCase: settings, report: r, stamp: time.Now().Truncate(time.Millisecond)}
 	r.SourcePartitions, r.DestinationPartitions = c.Source, c.Destination
-	r.WorkerRecordCap, r.WorkerByteCap = 20000, 128<<20
+	r.WorkerRecordCap, r.WorkerByteCap = c.Worker.Records, c.Worker.Bytes
 	r.Workload = workloadProfile{Name: "fixed-keyed-v1", SourceCompression: "none", ValueBytes: [2]int{c.Bytes, c.Bytes}, ValueEntropy: "repeated-byte", KeyCount: 257, HeaderCount: 3}
 	c.headers = newStreamRecords("", c.stamp).headers
 	for i := range r.Workload.KeyCount {

@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import sys
 
+from tools.ci.history import image_ids
 from tools.qualification.throughput import OVERLAP
 
 
@@ -35,7 +36,7 @@ def history(paths, output):
                 recipe = row['scenario']
                 suite = 'bounded' if recipe['records'] else 'replicated' if recipe['source_leader_brokers'] else 'scaling'
                 env = matrix['environments'][suite]
-            images = sorted({image['ID'] for image in json.loads(env['broker_images'])})
+            images = image_ids(env['broker_images'])
             writer.writerow([report['version'], report['source_commit'], report['binary_sha256'], name,
                              row['measurement_method'], json.dumps(recipe, sort_keys=True), env['platform'],
                              ' '.join(images), env.get('cpu_model', ''), row['records_per_second'],

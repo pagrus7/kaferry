@@ -1,6 +1,7 @@
 """Paired measurements using the existing Kafka/file correctness workloads."""
 
 import argparse
+import atexit
 from datetime import datetime, timezone
 import hashlib
 import io
@@ -14,7 +15,8 @@ import subprocess
 import tarfile
 import tempfile
 
-from tools.ci.ci import run, capture
+from tools.ci.ci import run
+from tools.ci.history import image_ids
 from tools.qualification import throughput as matrix
 
 
@@ -61,10 +63,35 @@ def pair_summary(pairs):
             'minimum': min(ratios), 'maximum': max(ratios)}
 
 
-def measure(harness, binary, case, directory, counts):
+def assess(report, case, summary, calibrations):
+    summary['change_percent'] = (summary['median'] - 1) * 100
+    summary['assessment'] = 'inconclusive'
+    if report['phase'] == 'calibration':
+        summary['assessment'] = 'calibration'
+        return
+    noise = []
+    for previous in calibrations:
+        if (not previous.get('compatible') or previous['phase'] != 'calibration' or
+                case not in previous['workloads'] or previous['base'] != previous['head'] or
+                previous['binaries'][previous['base']]['sha256'] != report['binaries'][report['base']]['sha256'] or
+                any(previous.get(k) != report[k] for k in ('host', 'platform', 'harness_sha256', 'counts', 'archive_payload')) or
+                not image_ids(report['broker_images']) or image_ids(previous['broker_images']) != image_ids(report['broker_images'])):
+            raise ValueError(f'{case}: incompatible calibration')
+        noise.extend(previous['workloads'][case]['head_over_base'])
+    if not noise:
+        return
+    summary['calibration_range'] = [min(noise), max(noise)]
+    margin = max(abs(ratio - 1) for ratio in noise)
+    if summary['minimum'] > 1 + margin:
+        summary['assessment'] = 'above observed noise'
+    elif summary['maximum'] < 1 - margin:
+        summary['assessment'] = 'below observed noise'
+
+
+def measure(harness, binary, case, directory, counts, digest):
     directory.mkdir(parents=True, exist_ok=False)
     os.environ.update(KAFERRY_TEST_BINARY=str(binary),
-                      KAFERRY_EXPECT_BINARY_SHA256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+                      KAFERRY_EXPECT_BINARY_SHA256=digest,
                       KAFERRY_LOAD_KAFKA_RECORDS=str(counts['kafka']), KAFERRY_LOAD_FILE_RECORDS=str(counts['file']))
     if case in ARCHIVE_CASES:
         os.environ["KAFERRY_LOAD_ARCHIVE_RECORDS"] = str(counts[case])
@@ -83,8 +110,10 @@ def measure(harness, binary, case, directory, counts):
     if code or len(metrics) != 1:
         raise ValueError(f'{case} workload failed; see {directory}')
     result = json.loads(metrics[0].read_text())
+    if result.get('binary_sha256') != digest:
+        raise ValueError(f'{case}: tested binary does not match the pinned digest')
     if case in matrix.RECIPES or case in matrix.OVERLAP:
-        return matrix.validate(case, result, os.environ['KAFERRY_EXPECT_BINARY_SHA256'])
+        return matrix.validate(case, result, digest)
     if result['test'] != test or not result['passed'] or result['skipped'] or result['records'] != counts[case] or result['records_per_second'] <= 0:
         raise ValueError(f'{case} workload has no valid measurement; see {directory}')
     if case != 'kafka' and result.get('archive_format') != 'avro':
@@ -93,8 +122,11 @@ def measure(harness, binary, case, directory, counts):
 
 
 def harness_binary():
-    harness = Path('.cache/performance/workload').resolve()
-    harness.parent.mkdir(parents=True, exist_ok=True)
+    cache = Path('.cache/performance').resolve()
+    cache.mkdir(parents=True, exist_ok=True)
+    temp = tempfile.TemporaryDirectory(dir=cache)
+    atexit.register(temp.cleanup)
+    harness = Path(temp.name) / 'workload'
     subprocess.run(['go', 'test', '-c', '-tags=integration,load', '-o', str(harness), './src/tests/system'],
                    env=dict(os.environ, CGO_ENABLED='0'), check=True)
     return harness
@@ -111,16 +143,10 @@ def qualify(suite):
     harness = harness_binary()
     trials = Path(tempfile.mkdtemp(prefix='trials-', dir=directory))
     with matrix.lab(cases, binary, trials) as images:
-        results = {case: measure(harness, binary, case, trials/case, DEFAULT_COUNTS) for case in cases}
+        results = {case: measure(harness, binary, case, trials/case, DEFAULT_COUNTS, digest) for case in cases}
         env = json.loads((trials/cases[0]/'copy.environment.json').read_text())
         if images:
             env['broker_images'] = images
-        env['cpu_model'] = capture(['sysctl', '-n', 'machdep.cpu.brand_string'] if platform.system() == 'Darwin'
-                                   else ['lscpu', '-J'])
-        for key in ('cpu.max', 'memory.max'):
-            path = Path('/sys/fs/cgroup') / key
-            if path.exists():
-                env[key] = path.read_text().strip()
     report = dict(environment=env, cases=results)
     for path in (trials/'throughput.json', directory/'throughput.json'):
         path.write_text(json.dumps(report, indent=2)+'\n')
@@ -128,9 +154,10 @@ def qualify(suite):
         print(f"{case}: {result['records_per_second']:,.0f} records/s, {result['mib_per_second']:.2f} MiB/s")
 
 
-def execute(base, head, pairs, counts, archives=False, archive_payload="random", selection=None, base_binary=None):
+def execute(base, head, pairs, counts, archives=False, archive_payload="random", selection=None, base_binary=None, calibrations=()):
     base, head = resolve(base), resolve(head)
     counts = dict(counts)
+    calibration_data = [json.loads(path.read_text()) for path in calibrations]
     cases = matrix.SELECTIONS.get(selection, [selection]) if selection else dict(CASES)
     if archives:
         os.environ["KAFERRY_ARCHIVE_PAYLOAD"] = archive_payload
@@ -151,8 +178,6 @@ def execute(base, head, pairs, counts, archives=False, archive_payload="random",
         report['harness_dirty'] = bool(command('git', 'status', '--porcelain'))
         for ref in dict.fromkeys([head, base]):
             if base_binary and ref == base:
-                if base == head:
-                    raise ValueError('use distinct refs when comparing a supplied executable')
                 binaries[ref] = base_binary.resolve()
                 identities[ref] = {'sha256': hashlib.sha256(base_binary.read_bytes()).hexdigest(),
                                    'build_info': command('go', 'version', '-m', str(base_binary)),
@@ -160,13 +185,21 @@ def execute(base, head, pairs, counts, archives=False, archive_payload="random",
             else:
                 binaries[ref], identities[ref] = build(ref, Path('.cache/performance').resolve())
         harness = harness_binary()
+        report['host'] = platform.node()
+        report['harness_sha256'] = hashlib.sha256(harness.read_bytes()).hexdigest()
         with matrix.lab(cases, binaries[head], measurements) as images:
             if images:
                 report['broker_images'] = images
+
+            def trial(case, side, label):
+                ref = head if side == 'head' else base
+                return measure(harness, binaries[ref], case, measurements / f'{case}-{label}-{side}',
+                               counts, identities[ref]['sha256'])
+
             for case in cases:
                 for side in ('head', 'base'):
                     try:
-                        measure(harness, binaries[head if side == 'head' else base], case, measurements / f'{case}-warmup-{side}', counts)
+                        trial(case, side, 'warmup')
                     except ValueError:
                         if side == 'base' and base != head:
                             report['unavailable'] = 'The baseline failed the current workload (incompatibility or a transient failure); comparison is unavailable. See logs.'
@@ -177,10 +210,11 @@ def execute(base, head, pairs, counts, archives=False, archive_payload="random",
                     order = ('base', 'head') if index % 2 == 0 else ('head', 'base')
                     pair = {'first': order[0]}
                     for side in order:
-                        pair[side] = measure(harness, binaries[head if side == 'head' else base], case,
-                                             measurements / f'{case}-{index}-{side}', counts)
+                        pair[side] = trial(case, side, index)
                     samples.append(pair)
-                report['workloads'][case] = {'samples': samples, **pair_summary(samples)}
+                summary = pair_summary(samples)
+                assess(report, case, summary, calibration_data)
+                report['workloads'][case] = {'samples': samples, **summary}
         report['compatible'] = True
         return report
     finally:
@@ -191,8 +225,8 @@ def execute(base, head, pairs, counts, archives=False, archive_payload="random",
             (root / 'performance.json').write_text(json.dumps(report, indent=2) + '\n')
         rows = ['## Paired performance', '', f'Base `{base}` · Head `{head}` · {report["phase"]}', '',
                 report.get('unavailable', 'Same-host measurements; ratios above 1 mean higher throughput. No regression gate.'), '',
-                '| Workload | Base records/s | Head records/s | Median head/base | Pair min–max |', '| --- | ---: | ---: | ---: | ---: |']
-        rows += [f'| {name} | {value["base"]["records_per_second"]:,.0f} | {value["head"]["records_per_second"]:,.0f} | {value["median"]:.3f} | {value["minimum"]:.3f}–{value["maximum"]:.3f} |' for name, value in report['workloads'].items()]
+                '| Workload | Base records/s | Head records/s | Median head/base | Pair min–max | Change | Assessment |', '| --- | ---: | ---: | ---: | ---: | ---: | --- |']
+        rows += [f'| {name} | {value["base"]["records_per_second"]:,.0f} | {value["head"]["records_per_second"]:,.0f} | {value["median"]:.3f} | {value["minimum"]:.3f}–{value["maximum"]:.3f} | {value["change_percent"]:+.1f}% | {value["assessment"]} |' for name, value in report['workloads'].items()]
         print('\n'.join(rows))
 
 
@@ -210,6 +244,7 @@ if __name__ == '__main__':
     selection.add_argument('--archives', action='store_true')
     selection.add_argument('--select', choices=[*matrix.SELECTIONS, *matrix.RECIPES, *matrix.OVERLAP])
     measure_parser.add_argument('--base-binary', type=Path)
+    measure_parser.add_argument('--calibration', type=Path, action='append', default=[])
     sub.add_parser('qualify').add_argument('suite', choices=matrix.SUITES)
     measure_parser.add_argument("--archive-payload", choices=("compressible", "random"), default="random")
     args = parser.parse_args()
@@ -217,4 +252,4 @@ if __name__ == '__main__':
         qualify(args.suite)
     else:
         execute(args.base, args.head, args.pairs, DEFAULT_COUNTS, args.archives, args.archive_payload,
-                args.select, args.base_binary)
+                args.select, args.base_binary, args.calibration)

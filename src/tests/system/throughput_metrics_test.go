@@ -3,6 +3,7 @@
 package compat
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +20,8 @@ import (
 
 // Keep the last cumulative histogram for each worker. A retry or periodic
 // export must not count a progress save twice.
-func saveReceiver(t *testing.T, r *loadReport, workers int) string {
+func (c *throughputCopy) saveReceiver(t *testing.T) string {
+	r := c.report
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
 		if strings.HasPrefix(name, "OTEL_") {
@@ -54,10 +56,14 @@ func saveReceiver(t *testing.T, r *loadReport, workers int) string {
 					if id == "" || metric.Name != "kaferry.progress.save.duration" {
 						continue
 					}
-					for _, dp := range metric.GetHistogram().GetDataPoints() {
-						if dp.Count > latest[id].count {
-							latest[id] = total{dp.Count, dp.GetSum()}
-						}
+					points := metric.GetHistogram().GetDataPoints()
+					if len(points) != 1 {
+						t.Errorf("expected one save duration series, got %d", len(points))
+						continue
+					}
+					dp := points[0]
+					if dp.Count > latest[id].count {
+						latest[id] = total{dp.Count, dp.GetSum()}
 					}
 				}
 			}
@@ -69,7 +75,7 @@ func saveReceiver(t *testing.T, r *loadReport, workers int) string {
 		if t.Failed() {
 			return
 		}
-		require.Len(t, latest, workers, "missing progress-save histograms")
+		require.Len(t, latest, c.Workers, "missing progress-save histograms")
 		for _, s := range latest {
 			r.SaveCount += s.count
 			r.SaveSeconds += s.seconds
@@ -78,6 +84,14 @@ func saveReceiver(t *testing.T, r *loadReport, workers int) string {
 	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", server.URL+"/v1/metrics")
 	t.Setenv("OTEL_METRIC_EXPORT_INTERVAL", "600000")
 	config := filepath.Join(t.TempDir(), "worker.toml")
-	require.NoError(t, os.WriteFile(config, []byte("[metrics]\nenabled=true\n"), 0600))
+	settings := fmt.Sprintf(`[metrics]
+enabled=true
+[worker]
+record_cap=%d
+byte_cap=%d
+partition_record_cap=%d
+partition_byte_cap=%d
+`, c.Worker.Records, c.Worker.Bytes, c.Worker.PartRecords, c.Worker.PartBytes)
+	require.NoError(t, os.WriteFile(config, []byte(settings), 0600))
 	return config
 }

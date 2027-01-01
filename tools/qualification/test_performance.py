@@ -17,13 +17,16 @@ class PerformanceTest(unittest.TestCase):
         # Given successful warmups or a baseline/head failure, including after one complete workload.
         for failure in (None, 'base', 'later-base', 'head'):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as name, chdir(name):
-                def workload(harness, binary, case, directory, counts):
+                def workload(harness, binary, case, directory, counts, digest):
+                    self.assertEqual(digest, str(binary))
                     if binary == Path('base') and (failure == 'base' or failure == 'later-base' and case == 'file'):
                         raise ValueError('baseline rejects current SQL')
                     if binary == Path('head') and failure == 'head':
                         raise OSError('head failed')
                     return {'records_per_second': 100}
-                with patch.dict(os.environ), patch('tools.qualification.performance.resolve', side_effect=lambda ref: ref), \
+                Path('harness').write_bytes(b'fixed')
+                with patch('tools.qualification.performance.harness_binary', return_value=Path('harness')), \
+                        patch.dict(os.environ), patch('tools.qualification.performance.resolve', side_effect=lambda ref: ref), \
                         patch('tools.qualification.performance.command', return_value='fixture-images'), \
                         patch('tools.qualification.performance.build', side_effect=lambda ref, root: (Path(ref), {'sha256': ref})), \
                         patch('tools.qualification.performance.subprocess.run'), \

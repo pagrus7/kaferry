@@ -5,6 +5,7 @@ package compat
 import (
 	"context"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -71,26 +72,24 @@ func (c *throughputCopy) sustain(ctx context.Context, t *testing.T, p *kgo.Clien
 			t.Fatal(ctx.Err())
 		}
 		sample := c.observe(ctx, t, start, workers)
+		r.Samples = append(r.Samples, sample)
 		require.Equal(t, owners, sample.Owners, "assignment changed")
 		require.Less(t, sample.Seconds-float64(second), 0.75, "missed sampling deadline")
-		output := sumOffsets(sample.Output)
+		// Feed to the fastest partition so skew cannot exhaust a worker's lead.
+		targetCount := int(slices.Max(sample.Saved))*c.Source + ahead
 		select {
-		case target <- output + ahead:
+		case target <- targetCount:
 		default:
 		}
-		t.Logf("second %d input %d output %d", second, sumOffsets(sample.Input), output)
-		if second >= 10 {
-			c.checkBacklog(t, sample)
-			r.Samples = append(r.Samples, sample)
-			r.SampledPeakRSSBytes = max(r.SampledPeakRSSBytes, sample.RSS)
-			r.RSSSamples++
-		}
+		c.checkBacklog(t, sample)
+		r.SampledPeakRSSBytes = max(r.SampledPeakRSSBytes, sample.RSS)
+		r.RSSSamples++
 	}
 	stop()
 	finished := <-done
 	require.NoError(t, finished.err)
 	c.Count = finished.count
-	first, last := r.Samples[0], r.Samples[len(r.Samples)-1]
+	first, last := r.Samples[9], r.Samples[len(r.Samples)-1]
 	r.MeasurementMethod = "destination_offsets_with_backlog"
 	r.ElapsedSeconds = last.Seconds - first.Seconds
 	r.Records = sumOffsets(last.Output) - sumOffsets(first.Output)

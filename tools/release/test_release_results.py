@@ -234,5 +234,16 @@ class ReleaseResultsTest(unittest.TestCase):
         self.assertTrue(all(item['workload'] == {'name': 'not recorded'} for item in report['measurements']))
 
 
+    def test_rejects_duplicate_throughput_cases_before_decoding_their_results(self):
+        # Given a failed case followed by an apparently successful retry of the same case.
+        folder = self.root / 'qualification-throughput-bounded'
+        folder.mkdir()
+        (folder / 'throughput.json').write_text(
+            '{"cases":{"value-128":{"passed":false},"value-128":{"passed":true}}}')
+        # When collecting the reports, then the last case cannot overwrite the first.
+        with self.assertRaisesRegex(ValueError, 'duplicate throughput'):
+            self.generate()
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -6,14 +6,17 @@ from contextlib import contextmanager
 import math
 import os
 
-from tools.qualification import fixtures, network, qualify
+from tools.qualification import fixtures, network, qualify, run_io
 
 
 def kafka(partitions=16, size=1024, records=160000, workers=1, leaders=0, source_ms=0, destination_ms=0):
     return dict(version=1, source_partitions=partitions, destination_partitions=24 if leaders else 16,
                 value_bytes=size, records=records, workers=workers, source_leader_brokers=leaders,
                 source_response_delay_ms=source_ms, destination_response_delay_ms=destination_ms,
-                routing='key', replication_factor=3 if leaders else 1,
+                routing='key', replication_factor=3 if leaders else 1, min_isr=2 if leaders else 1,
+                worker=dict(record_cap=20000, byte_cap=134217728, partition_record_cap=5000, partition_byte_cap=16777216),
+                source=dict(fetch_bytes=52428800, partition_fetch_bytes=1048576, queue_kib=131072),
+                destination=dict(linger_ms=5, compression='none', queue_records=20000, queue_kib=131072),
                 warmup_seconds=0 if records else 10, window_seconds=0 if records else 30)
 
 
@@ -29,6 +32,9 @@ for side in ('source', 'destination'):
     for delay in (5, 25):
         REPLICATED[f'{side}-delay-{delay}'] = replicated(leaders=3, **{side+'_ms': delay})
 OVERLAP = {f'overlap-{blocks}': f'TestLoadArchiveOverlap/cache-{blocks}' for blocks in (8, 32)}
+OVERLAP_PROFILE = dict(name='overlap-v1', source_compression='not applicable', value_bytes_min_max=[3, 6],
+                       value_entropy='file:offset', key_count=0, null_key_every=1, zipf_s_v=[0, 0], seed=0,
+                       header_count=0)
 RECIPES = BOUNDED | SCALING | REPLICATED
 SUITES = {'bounded': list(BOUNDED), 'scaling': list(SCALING), 'replicated': list(REPLICATED)}
 SELECTIONS = {**SUITES,
@@ -68,10 +74,10 @@ def delays(case):
 
 def window(item, recipe):
     samples = item['samples']
-    if len(samples) != 31:
+    if len(samples) != 40:
         raise ValueError('incomplete throughput window')
     before = None
-    for second, sample in enumerate(samples, 10):
+    for second, sample in enumerate(samples, 1):
         if not second <= sample['seconds'] < second + .75:
             raise ValueError('missed throughput sample')
         owners = sample['owners']
@@ -93,7 +99,7 @@ def window(item, recipe):
         if min(backlog.values()) <= item['worker_record_cap']:
             raise ValueError('worker was input-limited')
         before = sample
-    start, end = samples[0], samples[-1]
+    start, end = samples[9], samples[-1]
     if not math.isclose(item['elapsed_seconds'], end['seconds'] - start['seconds']):
         raise ValueError('inconsistent elapsed time')
     if item['verified_records'] < sum(end['output']) or item['verified_records'] + len(end['input']) < sum(end['input']):
@@ -110,7 +116,8 @@ def validate(case, item, digest):
         raise ValueError(f'{case}: invalid measurement or executable')
     if case in OVERLAP:
         if (item['test'] != OVERLAP[case] or item['archive_source_files'] != 16 or
-                item['archive_replay_blocks'] != int(case.split('-')[1]) or item['archive_format'] != 'avro'):
+                item['archive_replay_blocks'] != int(case.split('-')[1]) or item['archive_format'] != 'avro' or
+                item['workload'] != OVERLAP_PROFILE):
             raise ValueError('incorrect archive workload')
         count = 16000
         size = sum(len(f'{file}:{offset}') for file in range(16) for offset in range(1000))
@@ -151,16 +158,22 @@ def lab(cases, binary, directory):
                               destination=qualify.VERSIONS[-1], binary=binary, output=directory, config=None)
     receipt = {}
     spec = qualify.resolve_run(args, receipt)
-    with fixtures.broker_fixture(args, spec, receipt, None):
-        keys = ('KAFKA_TEST_BROKERS', 'KAFKA_TEST_DEST_BROKERS',
-                'KAFERRY_WORKER1_SOURCE_BROKERS', 'KAFERRY_WORKER1_DESTINATION_BROKERS')
-        previous = {k: os.environ.get(k) for k in keys}
-        os.environ.update({k: spec.env[k] for k in keys})
-        try:
-            yield receipt['broker_images']
-        finally:
-            for key, value in previous.items():
-                if value is None:
-                    os.environ.pop(key, None)
-                else:
-                    os.environ[key] = value
+    manifest = directory / 'manifest.json'
+    print(f'Replicated fixture manifest: {manifest}', flush=True)
+    run_io.write_json(manifest, receipt)
+    try:
+        with fixtures.broker_fixture(args, spec, receipt, None):
+            keys = ('KAFKA_TEST_BROKERS', 'KAFKA_TEST_DEST_BROKERS',
+                    'KAFERRY_WORKER1_SOURCE_BROKERS', 'KAFERRY_WORKER1_DESTINATION_BROKERS')
+            previous = {k: os.environ.get(k) for k in keys}
+            os.environ.update({k: spec.env[k] for k in keys})
+            try:
+                yield receipt['broker_images']
+            finally:
+                for key, value in previous.items():
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
+    finally:
+        run_io.write_json(manifest, receipt)

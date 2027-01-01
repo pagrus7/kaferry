@@ -50,6 +50,16 @@ def capture(command):
     return result.stdout.strip()
 
 
+def cpu_model():
+    if platform.system() == "Darwin":
+        return capture(["sysctl", "-n", "machdep.cpu.brand_string"])
+    for line in capture(["lscpu"]).splitlines():
+        key, _, value = line.partition(":")
+        if key.strip() == "Model name":
+            return value.strip()
+    return ""
+
+
 def run(label, command, directory):
     directory.mkdir(parents=True, exist_ok=True)
     os.environ["KAFERRY_REPORT_DIR"] = str(directory.resolve())
@@ -63,12 +73,17 @@ def run(label, command, directory):
         "system": platform.system(),
         "machine": platform.machine(),
         "cpu_count": os.cpu_count(),
+        "cpu_model": cpu_model(),
         "runner": os.environ.get("RUNNER_NAME"),
         "run_url": f"https://github.com/{os.environ.get('GITHUB_REPOSITORY', '')}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}",
         "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest() if binary.exists() else None,
         "broker_images": capture(["docker", "compose", "-f", "src/tests/compose.yaml", "-p", "kaferry-compat", "--profile", "cross-cluster", "images", "--format", "json"]),
         "soak_duration": os.environ.get("KAFERRY_SOAK_DURATION"),
     }
+    for key in ("cpu.max", "memory.max"):
+        path = Path("/sys/fs/cgroup") / key
+        if path.is_file() and os.access(path, os.R_OK):
+            environment[key] = path.read_text().strip()
     (directory / f"{label}.environment.json").write_text(json.dumps(environment, indent=2) + "\n")
     start = time.monotonic()
     with (directory / f"{label}.log").open("w") as log:

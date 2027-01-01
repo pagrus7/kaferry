@@ -25,3 +25,16 @@ class ThroughputTest(unittest.TestCase):
         row['workload']['key_count'] = 1
         with self.assertRaisesRegex(ValueError, 'recipe'):
             validate('partitions-16', row, 'digest')
+
+    def test_warmup_starvation_cannot_be_hidden_by_a_full_measured_window(self):
+        from tools.qualification.throughput import window
+        # Given a valid 30-second interval following the ten-second warm-up.
+        item = dict(worker_record_cap=20000, elapsed_seconds=30, verified_records=50000, samples=[
+            dict(seconds=i, input=[3000]*16, output=[10*i]*16, saved=[10*i]*16, owners=['one']*16)
+            for i in range(1, 41)])
+        self.assertEqual(window(item, RECIPES['workers-1']), 4800)
+        # When the publisher started late, then reject the otherwise identical result.
+        for sample in item['samples'][:5]:
+            sample['input'] = [100]*16
+        with self.assertRaisesRegex(ValueError, 'input-limited'):
+            window(item, RECIPES['workers-1'])
