@@ -10,7 +10,7 @@ class ThroughputTest(unittest.TestCase):
     def test_rejects_changed_workload_even_with_matching_counts_and_case_id(self):
         # Given an otherwise valid 16-partition measurement.
         row = dict(scenario=RECIPES['partitions-16'], test='TestThroughput',
-                   workload=dict(name='fixed-keyed-v1', source_compression='none', value_bytes_min_max=[1024, 1024],
+                   workload=dict(name='repeated-keyed-v1', source_compression='none', value_bytes_min_max=[1024, 1024],
                                  value_entropy='repeated-byte', key_count=257, null_key_every=0, zipf_s_v=[0, 0],
                                  seed=0, header_count=3),
                    binary_sha256='digest', passed=True, skipped=False, source_partitions=16, destination_partitions=16,
@@ -38,3 +38,25 @@ class ThroughputTest(unittest.TestCase):
             sample['input'] = [100]*16
         with self.assertRaisesRegex(ValueError, 'input-limited'):
             window(item, RECIPES['workers-1'])
+
+    def test_changed_python_recipe_cannot_calibrate_an_unchanged_go_harness(self):
+        from tools.qualification.performance import assess, check_calibration, pair_summary
+        # Given two self-comparison pairs from the same binary and host.
+        case = 'workers-1'
+        row = dict(test='TestThroughput', records_per_second=100, workload={'name': 'repeated-keyed-v1'},
+                   measurement_method='destination_offsets_with_backlog', scenario=RECIPES[case])
+        samples = [dict(base=deepcopy(row), head=deepcopy(row)) for _ in range(2)]
+        report = dict(host='fixture', platform='linux', base='a', head='a', phase='calibration', compatible=True,
+                      binaries={'a': {'sha256': 'digest'}}, workloads={case: {'samples': samples}}, pairs=2,
+                      broker_images=[{'ID': 'image'}], counts={}, archive_payload=None, harness_sha256='harness')
+        current = dict(report, phase='comparison', head='b')
+        summary = dict(samples=deepcopy(samples), **pair_summary(samples))
+        check_calibration(current, [case], report)
+        assess(current, case, summary, [report])
+        self.assertEqual(summary['assessment'], 'inconclusive')
+        # When just one prior trial used different linger, then refuse the calibration.
+        samples[1]['head']['scenario']['destination']['linger_ms'] = 0
+        with self.assertRaisesRegex(ValueError, 'calibration workload'):
+            check_calibration(current, [case], report)
+        with self.assertRaisesRegex(ValueError, 'calibration workload'):
+            assess(current, case, summary, [report])

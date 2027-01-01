@@ -63,6 +63,33 @@ def pair_summary(pairs):
             'minimum': min(ratios), 'maximum': max(ratios)}
 
 
+def recipe(sample):
+    return (sample['test'], sample['workload'], sample.get('scenario'), sample['measurement_method'],
+            sample.get('archive_payload'), sample.get('archive_replay_blocks'))
+
+
+def check_calibration(report, cases, previous):
+    if (report['phase'] != 'comparison' or not previous.get('compatible') or
+            previous['phase'] != 'calibration' or previous['base'] != previous['head']):
+        raise ValueError('calibration requires a successful self-comparison and two distinct comparison revisions')
+    for key in ('host', 'platform', 'harness_sha256', 'counts', 'archive_payload'):
+        if previous.get(key) != report[key]:
+            raise ValueError(f'incompatible calibration: {key}')
+    if previous['binaries'][previous['base']]['sha256'] != report['binaries'][report['base']]['sha256']:
+        raise ValueError('incompatible calibration: baseline executable')
+    images = image_ids(report['broker_images'])
+    if not images or image_ids(previous['broker_images']) != images:
+        raise ValueError('incompatible calibration: broker images')
+    for case in cases:
+        if case not in previous['workloads']:
+            raise ValueError(f'missing calibration workload: {case}')
+        pairs = previous['workloads'][case]['samples']
+        if (len(pairs) != previous['pairs'] or not pairs or
+                any(pair[side].get('scenario') != matrix.RECIPES.get(case)
+                    for pair in pairs for side in ('base', 'head'))):
+            raise ValueError(f'{case}: mismatched calibration workload')
+
+
 def assess(report, case, summary, calibrations):
     summary['change_percent'] = (summary['median'] - 1) * 100
     summary['assessment'] = 'inconclusive'
@@ -71,13 +98,11 @@ def assess(report, case, summary, calibrations):
         return
     noise = []
     for previous in calibrations:
-        if (not previous.get('compatible') or previous['phase'] != 'calibration' or
-                case not in previous['workloads'] or previous['base'] != previous['head'] or
-                previous['binaries'][previous['base']]['sha256'] != report['binaries'][report['base']]['sha256'] or
-                any(previous.get(k) != report[k] for k in ('host', 'platform', 'harness_sha256', 'counts', 'archive_payload')) or
-                not image_ids(report['broker_images']) or image_ids(previous['broker_images']) != image_ids(report['broker_images'])):
-            raise ValueError(f'{case}: incompatible calibration')
-        noise.extend(previous['workloads'][case]['head_over_base'])
+        pairs = previous['workloads'][case]['samples']
+        expected = recipe(summary['samples'][0]['base'])
+        if any(recipe(pair[side]) != expected for pair in pairs + summary['samples'] for side in ('base', 'head')):
+            raise ValueError(f'{case}: mismatched calibration workload')
+        noise.extend(pair_summary(pairs)['head_over_base'])
     if not noise:
         return
     summary['calibration_range'] = [min(noise), max(noise)]
@@ -191,6 +216,9 @@ def execute(base, head, pairs, counts, archives=False, archive_payload="random",
             if images:
                 report['broker_images'] = images
 
+            for previous in calibration_data:
+                check_calibration(report, cases, previous)
+
             def trial(case, side, label):
                 ref = head if side == 'head' else base
                 return measure(harness, binaries[ref], case, measurements / f'{case}-{label}-{side}',
@@ -212,9 +240,9 @@ def execute(base, head, pairs, counts, archives=False, archive_payload="random",
                     for side in order:
                         pair[side] = trial(case, side, index)
                     samples.append(pair)
-                summary = pair_summary(samples)
+                summary = {'samples': samples, **pair_summary(samples)}
                 assess(report, case, summary, calibration_data)
-                report['workloads'][case] = {'samples': samples, **summary}
+                report['workloads'][case] = summary
         report['compatible'] = True
         return report
     finally:

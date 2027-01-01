@@ -1,6 +1,7 @@
 """Release reports must describe passing measurements of the release binary."""
 
 from contextlib import redirect_stdout
+import csv
 import hashlib
 import io
 import json
@@ -10,6 +11,8 @@ import tempfile
 import unittest
 
 from tools.qualification.qualify import plan
+from tools.qualification import throughput
+from tools.qualification.throughput_history import history
 from tools.ci.suites import LOAD_PROFILES
 from tools.release.release_results import LOAD_CASES, SOAK, write_results
 
@@ -233,6 +236,58 @@ class ReleaseResultsTest(unittest.TestCase):
         self.assertEqual(len(report['measurements']), 6)
         self.assertTrue(all(item['workload'] == {'name': 'not recorded'} for item in report['measurements']))
 
+    def test_matrix_survives_collection_and_checksummed_history_export(self):
+        # Given all three jobs and the two archive measurements from the separate load job.
+        load = self.root / 'qualification-load'
+        env = json.loads((load / 'load.environment.json').read_text())
+        env['broker_images'] = '{"broker": {"ID": "fixture"}}'
+        (load / 'load.environment.json').write_text(json.dumps(env))
+        common = dict(binary_sha256=self.digest, passed=True, skipped=False, worker_record_cap=20000,
+                      worker_byte_cap=128 << 20, sampled_peak_rss_bytes=1 << 20, child_cpu_seconds=1,
+                      peak_uncommitted_records=5000, peak_uncommitted_bytes=2000000)
+        for key, test in throughput.OVERLAP.items():
+            item = dict(common, test=test, workload=throughput.OVERLAP_PROFILE, records=16000, verified_records=16000,
+                        archive_source_files=16, archive_replay_blocks=int(key.split('-')[1]), archive_format='avro',
+                        logical_bytes=16*2890 + 22000 + 16000, elapsed_seconds=2, records_per_second=8000,
+                        measurement_method='sql_release_to_exit')
+            (load / f'{key}.metrics.json').write_text(json.dumps(item))
+        for suite, cases in throughput.SUITES.items():
+            directory = self.root / f'qualification-throughput-{suite}'
+            directory.mkdir()
+            env['cpu_model'] = f'{suite} CPU'
+            rows = {name: self.matrix_row(common, throughput.RECIPES[name]) for name in cases}
+            (directory / 'throughput.json').write_text(json.dumps(dict(environment=env, cases=rows)))
+        # When generating the release assets and reading them back through the history command.
+        self.generate()
+        csv_output = io.StringIO()
+        history([self.root / 'report/release-results.json'], csv_output)
+        # Then every scenario, including both versioned overlap profiles, has a numeric rate.
+        results = list(csv.DictReader(io.StringIO(csv_output.getvalue())))
+        markdown = (self.root / 'report/release-results.md').read_text()
+        for suite in throughput.SUITES:
+            self.assertIn(f'{suite} CPU', markdown)
+        self.assertEqual(len(results), 19)
+        self.assertEqual({r['case'] for r in results}, throughput.RECIPES.keys() | throughput.OVERLAP.keys())
+        self.assertTrue(all(float(r['mib_per_second']) > 0 for r in results))
+
+    def matrix_row(self, common, recipe):
+        n, size = recipe['source_partitions'], recipe['value_bytes']
+        profile = dict(name='repeated-keyed-v1', source_compression='none', value_bytes_min_max=[size]*2,
+                       value_entropy='repeated-byte', key_count=257, null_key_every=0, zipf_s_v=[0, 0],
+                       seed=0, header_count=3)
+        row = dict(common, test='TestThroughput', workload=profile, scenario=recipe, source_partitions=n,
+                   destination_partitions=recipe['destination_partitions'], save_count=50, save_seconds=.2)
+        count, seconds = recipe['records'], 2
+        if count:
+            row.update(measurement_method='sql_release_to_exit', verified_records=count)
+        else:
+            count, seconds = 300*n, 30
+            owners = [str(i % recipe['workers']) for i in range(n)]
+            row.update(measurement_method='destination_offsets_with_backlog', verified_records=40000*n,
+                       samples=[dict(seconds=i, owners=owners, input=[40000]*n, output=[10*i]*n, saved=[10*i]*n)
+                                for i in range(1, 41)])
+        return dict(row, records=count, elapsed_seconds=seconds, records_per_second=count/seconds,
+                    logical_bytes=count*(size+20))
 
     def test_rejects_duplicate_throughput_cases_before_decoding_their_results(self):
         # Given a failed case followed by an apparently successful retry of the same case.

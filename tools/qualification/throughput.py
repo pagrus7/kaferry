@@ -123,7 +123,7 @@ def validate(case, item, digest):
         size = sum(len(f'{file}:{offset}') for file in range(16) for offset in range(1000))
     else:
         recipe = RECIPES[case]
-        expected = dict(name='fixed-keyed-v1', source_compression='none', value_bytes_min_max=[recipe['value_bytes']]*2,
+        expected = dict(name='repeated-keyed-v1', source_compression='none', value_bytes_min_max=[recipe['value_bytes']]*2,
                         value_entropy='repeated-byte', key_count=257, null_key_every=0, zipf_s_v=[0, 0], seed=0, header_count=3)
         if (item['test'] != 'TestThroughput' or item['scenario'] != recipe or
                 item['workload'] != expected or item.get('save_count', 0) < recipe['workers'] or

@@ -240,7 +240,7 @@ func (settings throughputCase) prepare(t *testing.T, r *loadReport) *throughputC
 	c := &throughputCopy{throughputCase: settings, report: r, stamp: time.Now().Truncate(time.Millisecond)}
 	r.SourcePartitions, r.DestinationPartitions = c.Source, c.Destination
 	r.WorkerRecordCap, r.WorkerByteCap = c.Worker.Records, c.Worker.Bytes
-	r.Workload = workloadProfile{Name: "fixed-keyed-v1", SourceCompression: "none", ValueBytes: [2]int{c.Bytes, c.Bytes}, ValueEntropy: "repeated-byte", KeyCount: 257, HeaderCount: 3}
+	r.Workload = workloadProfile{Name: "repeated-keyed-v1", SourceCompression: "none", ValueBytes: [2]int{c.Bytes, c.Bytes}, ValueEntropy: "repeated-byte", KeyCount: 257, HeaderCount: 3}
 	c.headers = newStreamRecords("", c.stamp).headers
 	for i := range r.Workload.KeyCount {
 		c.keys = append(c.keys, []byte(fmt.Sprintf("key-%03d", i)))

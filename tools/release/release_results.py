@@ -52,7 +52,7 @@ def recorded_workload(workload):
     if not isinstance(workload, dict) or not isinstance(workload.get('name'), str) or workload['name'] not in variants:
         raise ValueError('invalid workload identity')
     name = workload['name']
-    expected = dict(defaults, name=name, **variants[name])
+    expected = defaults | variants[name] | {'name': name}
     if name in LOAD_PROFILES:
         expected['source_buffer_records'] = 64
     required = common | {field for field, value in expected.items() if field not in common and value != 0}
@@ -216,8 +216,13 @@ def markdown(report):
             rows.append(f"| {name} | {timing} | {item['records_per_second']:,.0f} | {item['mib_per_second']:.2f} | "
                         f"{item['cpu_seconds_per_million']:.2f} | {item['sampled_peak_rss_bytes'] / (1 << 20):.1f} | {speedup} |")
     rows += ['', '## Environments', '']
-    for suite, env in report['environments'].items():
-        rows.append(f'- {suite}: {env["platform"]}; {env["go"]}; started {env["started_at"]}.')
+    environments = dict(report['environments'])
+    if 'throughput' in report:
+        rows += ['The archive overlap cases ran in the load environment.', '']
+        environments.update(report['throughput']['environments'])
+    for suite, env in environments.items():
+        rows.append(f'- {suite} ran on {env["platform"]} ({env.get("cpu_model") or "CPU unknown"}) '
+                    f'with {env["go"]}, starting at {env["started_at"]}.')
     rows += ['', f'Configured soak duration: {report["environments"]["soak"]["soak_duration"]}. '
              'The JSON retains every load/soak measurement, environment, work cap, lag and shutdown field '
              'reported by these checks. Detailed CLI logs and sample streams remain in the workflow artifacts '
