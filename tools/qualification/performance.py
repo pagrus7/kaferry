@@ -16,9 +16,9 @@ import subprocess
 import tarfile
 import tempfile
 
-from tools.ci.ci import run
+from tools.ci.ci import record_environment
 from tools.ci.history import image_ids
-from tools.qualification import throughput as matrix
+from tools.qualification import run_io, throughput as matrix
 
 
 CASES = {'kafka': 'TestLoadBoundedKafkaCopy/default',
@@ -128,12 +128,17 @@ def measure(harness, binary, case, directory, counts, digest):
     else:
         test = matrix.OVERLAP.get(case) or ARCHIVE_CASES.get(case) or CASES[case]
     selector = '/'.join('^' + re.escape(part) + '$' for part in test.split('/'))
+    record_environment('copy', directory)
+    command = [str(harness), '-test.v', '-test.run', selector, '-test.timeout=10m']
     with matrix.delays(case):
-        code = run('copy', [str(harness), '-test.v', '-test.run', selector, '-test.timeout=10m'], directory)
+        try:
+            run_io.logged(command, directory, 'copy', os.environ)
+        except RuntimeError as error:
+            raise ValueError(f'{case} workload failed: {error}') from error
     # Compiled Go test binaries write verbose text, not go test -json events.
     # The report is emitted only by the selected correctness test's cleanup.
     metrics = list(directory.glob('*.metrics.json'))
-    if code or len(metrics) != 1:
+    if len(metrics) != 1:
         raise ValueError(f'{case} workload failed; see {directory}')
     result = json.loads(metrics[0].read_text())
     if result.get('binary_sha256') != digest:

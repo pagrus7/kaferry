@@ -60,7 +60,7 @@ def cpu_model():
     return ""
 
 
-def run(label, command, directory):
+def record_environment(label, directory):
     directory.mkdir(parents=True, exist_ok=True)
     os.environ["KAFERRY_REPORT_DIR"] = str(directory.resolve())
     binary = Path(os.environ.get("KAFERRY_TEST_BINARY", "bin/kaferry"))
@@ -85,6 +85,10 @@ def run(label, command, directory):
         if path.is_file() and os.access(path, os.R_OK):
             environment[key] = path.read_text().strip()
     (directory / f"{label}.environment.json").write_text(json.dumps(environment, indent=2) + "\n")
+
+
+def run(label, command, directory):
+    record_environment(label, directory)
     start = time.monotonic()
     with (directory / f"{label}.log").open("w") as log:
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as process:
