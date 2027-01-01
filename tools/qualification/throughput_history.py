@@ -14,7 +14,7 @@ from tools.qualification.throughput import OVERLAP
 def history(paths, output):
     writer = csv.writer(output)
     writer.writerow(['version', 'commit', 'binary_sha256', 'case', 'method', 'recipe', 'platform',
-                     'broker_images', 'cpu_model', 'records_per_second', 'mib_per_second',
+                     'broker_images', 'cpu_model', 'cpu_count', 'cpu.max', 'memory.max', 'records_per_second', 'mib_per_second',
                      'cpu_seconds_per_million', 'sampled_peak_rss_bytes'])
     for path in paths:
         data = path.read_bytes()
@@ -31,15 +31,17 @@ def history(paths, output):
         for name, row in sorted(matrix['cases'].items()):
             if name in OVERLAP:
                 env = report['environments']['load']
-                recipe = {key: row[key] for key in ('archive_source_files', 'archive_replay_blocks', 'records')}
+                recipe = {key: row[key] for key in ('archive_format', 'archive_source_files', 'archive_replay_blocks', 'records')}
             else:
                 recipe = row['scenario']
                 suite = 'bounded' if recipe['records'] else 'replicated' if recipe['source_leader_brokers'] else 'scaling'
                 env = matrix['environments'][suite]
+            recipe = dict(recipe, workload=row['workload'])
             images = image_ids(env['broker_images'])
             writer.writerow([report['version'], report['source_commit'], report['binary_sha256'], name,
                              row['measurement_method'], json.dumps(recipe, sort_keys=True), env['platform'],
-                             ' '.join(images), env.get('cpu_model', ''), row['records_per_second'],
+                             ' '.join(images), env.get('cpu_model', ''), env.get('cpu_count', ''),
+                             env.get('cpu.max', ''), env.get('memory.max', ''), row['records_per_second'],
                              row['mib_per_second'], row['cpu_seconds_per_million'], row['sampled_peak_rss_bytes']])
 
 

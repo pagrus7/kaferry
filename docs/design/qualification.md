@@ -151,8 +151,10 @@ Run on a quiet host with Go, Python and Docker. The wrapper starts the disposabl
 
 ```sh
 export KAFKA_TEST_BROKERS=127.0.0.1:19092
-sh tools/qualification/performance_run.sh HEAD HEAD --select value-128 --pairs 2
-sh tools/qualification/performance_run.sh origin/main HEAD --select accounting --pairs 6
+sh tools/qualification/performance_run.sh origin/main origin/main --select accounting --pairs 2
+cp build-results/performance.json build-results/accounting-calibration.json
+sh tools/qualification/performance_run.sh origin/main HEAD --select accounting --pairs 6 \
+  --calibration build-results/accounting-calibration.json
 sh tools/qualification/performance_run.sh origin/main HEAD --pairs 6 --archives
 ```
 

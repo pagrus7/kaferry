@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import signal
 import statistics
 import subprocess
 import tarfile
@@ -262,6 +263,8 @@ DEFAULT_COUNTS = {'kafka': 160000, 'file': 200000}
 
 
 if __name__ == '__main__':
+    # Unwind the replicated fixture on cancellation.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
     measure_parser = sub.add_parser('run')
