@@ -42,6 +42,9 @@ func TestLoadArchiveOverlap(t *testing.T) {
 			query := fmt.Sprintf("INSERT INTO ARCHIVE '%s' SELECT * FROM ARCHIVE '%s' WITH (GROUP='overlap') ", out, src)
 			// When the engine copies the fixed snapshot, measure the bounded-cache behavior.
 			report := measureArchiveCLI(t, query, cfg, 16000)
+			report.Workload = workloadProfile{Name: "overlap-v1", SourceCompression: "not applicable",
+				ValueBytes: [2]int{3, 6}, ValueEntropy: "file:offset", NullKeyEvery: 1}
+			report.ArchivePayload = "file:offset"
 			report.ArchiveSourceFiles = 16
 			report.ArchiveReplayBlocks = blocks
 			// Then every duplicate source offset survives, with its distinct original value.
@@ -50,8 +53,10 @@ func TestLoadArchiveOverlap(t *testing.T) {
 				value := string(record.Value)
 				require.False(t, seen[value])
 				seen[value] = true
+				report.LogicalBytes += int64(len(record.Value))
 			})
 			require.Len(t, seen, 16000)
+			report.VerifiedRecords = len(seen)
 			t.Logf("cache=%d records/s=%.0f elapsed=%.3fs cpu=%.3fs RSS=%.1fMiB", blocks, report.RecordsPerSecond, report.ElapsedSeconds, report.ChildCPUSeconds, float64(report.SampledPeakRSSBytes)/(1<<20))
 		})
 	}

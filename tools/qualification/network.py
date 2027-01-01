@@ -78,6 +78,8 @@ def request(method, path, value=None):
     data = json.dumps(value).encode() if value is not None else None
     query = Request(API + path, data=data, method=method, headers={'Content-Type': 'application/json'})
     with urlopen(query, timeout=10) as response:
+        if method == "DELETE" and response.status == 204:
+            return None
         return json.loads(response.read(1024 * 1024))
 
 

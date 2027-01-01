@@ -168,7 +168,7 @@ jobs:
     needs: build
     uses: ./.github/workflows/suites.yml
     with:
-      suites: '["integration","load","fault","qualification","soak"]'
+      suites: '["integration","load","fault","qualification","soak","throughput-bounded","throughput-scaling","throughput-replicated"]'
       artifact: release-linux-amd64
   compatibility:
     needs: build
@@ -271,7 +271,7 @@ jobs:
       - name: Retain release measurements
         env:
           SOURCE_SHA: ${{ github.sha }}
-        run: python3 -m tools.release.release_results .cache/release-evidence "release/kaferry-$RELEASE_TAG-linux-amd64.tar.gz" release/compatibility.json "$SOURCE_SHA" "$RELEASE_TAG" release
+        run: python3 -m tools.release.release_results --require-throughput .cache/release-evidence "release/kaferry-$RELEASE_TAG-linux-amd64.tar.gz" release/compatibility.json "$SOURCE_SHA" "$RELEASE_TAG" release
       - name: Checksums
         run: |
           python3 - <<'PY'

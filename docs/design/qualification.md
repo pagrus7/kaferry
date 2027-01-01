@@ -147,16 +147,44 @@ For a stopped replicated run, restore its project and UUID from the manifest. St
 
 ## Paired performance
 
-This comparison runs one revision after the other on the same quiet host:
+Run on a quiet host with Go, Python and Docker. The wrapper starts the disposable brokers and stops them on exit, including any already running from `make broker`. Run one comparison at a time. Choose a group below or an individual case, such as `partitions-64`.
 
 ```sh
-KAFKA_TEST_BROKERS=127.0.0.1:19092 \
-  sh tools/qualification/performance_run.sh origin/main HEAD --pairs 6 --archives
+export KAFKA_TEST_BROKERS=127.0.0.1:19092
+sh tools/qualification/performance_run.sh origin/main origin/main --select accounting --pairs 2
+cp build-results/performance.json build-results/accounting-calibration.json
+sh tools/qualification/performance_run.sh origin/main HEAD --select accounting --pairs 6 \
+  --calibration build-results/accounting-calibration.json
+sh tools/qualification/performance_run.sh origin/main HEAD --pairs 6 --archives
 ```
 
-The script builds both kaferry binaries from their commits, so uncommitted product changes are not measured; the workloads come from the current checkout. It warms up the binaries, alternates which runs first and reports the median ratio and pair range. It starts the local test brokers and stops them when it exits, including brokers that were already running from `make broker`. Both revisions must support the chosen workloads. Archive comparisons require Avro support.
+The first command with two identical revisions measures noise. Repeat it before interpreting small changes. For a comparison, calibrate the base against itself with the same selection and checkout. Pass each saved report with `--calibration PATH`. The runner requires the same host, harness, baseline executable, broker images and workload settings. Without calibration, or if any pair falls inside the largest observed deviation from one or pairs disagree on direction, the assessment is inconclusive. This is a descriptive range, not a confidence interval. The script builds committed revisions and uses the current checkout's harness for both. To use a verified native executable for the first revision, add `--base-binary /path/to/kaferry` and name its actual tag as the base. For identical revisions, the supplied binary runs on both sides. The operator supplies the association between tag and executable. Check the recorded SHA-256. Both executables must support the selected SQL and metrics.
 
-Results describe that host and workload. Each run replaces `build-results/performance.json`; copy it elsewhere to keep it. To measure a host's noise, compare a revision with itself, for example `HEAD HEAD`, several times. Treat head/base ratios that fall within the spread of those self-comparisons as noise.
+| Selection | Workload |
+| --- | --- |
+| Default, without `--select` | Kafka and file copies. `--archives` adds Avro capture, replay and file copying |
+| `accounting` | 1, 4, 16, 64 or 256 source partitions feeding 16 destination partitions |
+| `bounded` | Accounting cases plus 128-byte and 64 KiB values |
+| `handoff` | All three value sizes with 16 source partitions, plus the one-worker backlog case |
+| `scaling` | 1, 2, 4 or 8 workers in one group on 16 partitions |
+| `fetch` | Source leaders on one or three brokers, then 5 or 25 ms source response delay with distributed leaders |
+| `backpressure` | Distributed leaders with 0, 5 or 25 ms destination response delay |
+| `replicated` | All six distinct fetch and backpressure cases |
+| `overlap` | 16 overlapping Avro files with 8 or 32 cached blocks |
+
+For replicated cases also meet the [replicated fixture requirements](#replicated-faults). The fixture runs two three-broker clusters with three replicas per partition, 24 partitions per topic and two required in-sync replicas. Only worker routes receive added delay, including coordinator responses. Reserve extra space for the backlog and replicated output. Monitor free disk during long comparisons. If teardown fails, use the printed run directory’s `manifest.json` with the [replicated cleanup procedure](#read-results-and-clean-up).
+
+The [catalog](../../tools/qualification/throughput.py) defines each recipe. Bounded Kafka cases use 160,000 records with 1 KiB values unless varied. The 64 KiB case uses 8,192 records. Backlogged cases use 128-byte values to limit disk usage. The repeated-keyed-v1 recipe cycles 257 keys and uses repeated bytes with a record ID prefix. It pins compression off, a 5 ms producer linger and the documented default queue, fetch and work limits. The harness holds the first record in each partition in an open transaction while seeding input, then commits after workers acquire their partitions. After ten seconds of warm-up it measures destination end-offset growth over 30 seconds and checks each worker's sampled commit lag exceeds its unsaved record cap. Sampling can miss brief stalls or input starvation. The harness drains and verifies the entire copy, including keys, headers, values, timestamps, routing, ordering and saved offsets.
+
+The runner warms both sides, alternates execution order and records raw samples, median rates and the median and range of paired candidate/base ratios. A ratio above one means higher throughput. A failed baseline warm-up can leave the comparison unavailable. Check `compatible` before using ratios. Each run saves `performance.json` in a unique directory under `build-results` and replaces the latest copy at `build-results/performance.json`.
+
+For a separate direct franz-go reference, use the same 16-partition input. The timer covers client creation through group departure. The client commits after each acknowledged batch without Kaferry's validation or progress metadata.
+
+```sh
+make broker
+KAFKA_TEST_BROKERS=127.0.0.1:19092 go test -count=1 -v -tags=integration,load -run '^TestFranzReference$' ./src/tests/system
+make broker-down
+```
 
 ## Published-version contracts
 
