@@ -112,12 +112,12 @@ func TestOAuthIssuerFailuresAndCancellationStayRedacted(t *testing.T) {
 			require.ErrorIs(t, err, context.Canceled)
 		})
 	}
-	t.Run("provider connection refusal stays fatal", func(t *testing.T) {
+	t.Run("provider connection refusal is not a broker outage", func(t *testing.T) {
 		// Given a credential provider whose private diagnostic wraps a refused connection.
 		mechanism := safeMechanism{Mechanism: oauth.Oauth(func(context.Context) (oauth.Auth, error) {
 			return oauth.Auth{}, fmt.Errorf("private-token /run/secrets/private-token: %w", syscall.ECONNREFUSED)
 		})}
-		// When authentication fails, then redact the cause without making the source retry it.
+		// When authentication fails, then redact the cause so the source does not mistake it for an unreachable broker.
 		_, _, err := mechanism.Authenticate(t.Context(), "host:9093")
 		require.EqualError(t, err, "kafka OAUTHBEARER authentication failed")
 		require.NotErrorIs(t, err, syscall.ECONNREFUSED)
