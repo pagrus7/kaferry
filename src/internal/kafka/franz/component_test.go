@@ -57,7 +57,8 @@ func componentContext(t *testing.T) context.Context {
 }
 
 func TestSourceReportsNativeGroupSessionNegotiationEOF(t *testing.T) {
-	// Given the production source and an established group connection that closes during join.
+	// Given the production source and a broker that closes every new connection during
+	// negotiation once the client has discovered it, as with a wrong security setting.
 	cluster := kfake.MustCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, "input", "output"), kfake.MaxVersions(kversion.V4_4_0()))
 	defer cluster.Close()
 	p := componentPlan(t, cluster)
@@ -65,19 +66,20 @@ func TestSourceReportsNativeGroupSessionNegotiationEOF(t *testing.T) {
 	input, _, err := connection.Source(t.Context(), p, "fp", config.Defaults("").Worker, nil)
 	require.NoError(t, err)
 	defer input.Close()
-	var joining atomic.Bool
-	cluster.ControlKey(int16(kmsg.JoinGroup), func(kmsg.Request) (kmsg.Response, error, bool) {
-		joining.Store(true)
-		return nil, io.EOF, true
+	var discovered atomic.Bool
+	cluster.ControlKey(int16(kmsg.Metadata), func(kmsg.Request) (kmsg.Response, error, bool) {
+		cluster.KeepControl()
+		discovered.Store(true)
+		return nil, nil, false
 	})
 	cluster.ControlKey(int16(kmsg.ApiVersions), func(kmsg.Request) (kmsg.Response, error, bool) {
-		if !joining.Load() {
-			cluster.KeepControl()
+		cluster.KeepControl()
+		if !discovered.Load() {
 			return nil, nil, false
 		}
 		return nil, io.EOF, true
 	})
-	// When replacement negotiation closes, poll through the real SDK's group error injection.
+	// When joining the group cannot negotiate a connection, poll through the real SDK's group error injection.
 	ctx := componentContext(t)
 	require.NoError(t, input.Start(ctx, &lifecycleMock{}, &saveObserver{}))
 	for err == nil && ctx.Err() == nil {
