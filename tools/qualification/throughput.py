@@ -93,6 +93,8 @@ def window(item, recipe):
                 raise ValueError('invalid partition offset')
             if before and any(v < prev for v, prev in zip(values, before[key], strict=True)):
                 raise ValueError('partition offset decreased')
+        if not before and sum(sample['input']) < recipe.get('seed_per_worker', 0) * recipe['workers']:
+            raise ValueError('insufficient initial input')
         if before and owners != before['owners']:
             raise ValueError('worker assignment changed')
         backlog = Counter()
