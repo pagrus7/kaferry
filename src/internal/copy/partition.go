@@ -8,6 +8,7 @@ type partition struct {
 	stopSaved bool
 	window    plan.Window
 	paused    bool
+	stopSent  bool
 	position  int64
 	high      *int64
 }

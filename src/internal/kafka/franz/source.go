@@ -21,11 +21,13 @@ type sourceMetadata interface {
 type sourcePartition struct {
 	position  int64
 	paused    bool
-	held      *kgo.Record
+	stopped   bool
+	held      []bufferedRecord
 	retention *kafka.RetentionCheck
 }
 
 type Source struct {
+	buffer                             inputBuffer
 	client                             ConsumerClient
 	routing                            kafka.PartitionValidator
 	inspector                          sourceMetadata
@@ -92,24 +94,34 @@ func (s *Source) poll(ctx context.Context, timeout time.Duration) (core.Event, e
 			return core.Event{EOF: &cursor}, nil
 		}
 	}
-	for _, p := range s.partitions {
-		if p.held != nil && !p.paused {
-			record := p.held
-			p.held = nil
-			return s.deliver(record)
-		}
-	}
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
 	select {
 	case event := <-s.bridge.events:
 		return core.Event{}, s.lifecycle(ctx, event)
-	case fetched := <-s.pump.fetched:
-		return s.acceptFetch(fetched)
-	case <-timer.C:
-		return core.Event{}, s.checkTips(ctx)
-	case <-ctx.Done():
-		return core.Event{}, ctx.Err()
+	default:
+	}
+	if record := s.buffer.take(); record != nil {
+		return s.deliver(record)
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	limit := s.buffer.request()
+	var request chan int
+	if limit > 0 {
+		request = s.pump.request
+	}
+	for {
+		select {
+		case request <- limit:
+			request = nil
+		case event := <-s.bridge.events:
+			return core.Event{}, s.lifecycle(ctx, event)
+		case fetched := <-s.pump.fetched:
+			return s.acceptFetch(fetched)
+		case <-timer.C:
+			return core.Event{}, s.checkTips(ctx)
+		case <-ctx.Done():
+			return core.Event{}, ctx.Err()
+		}
 	}
 }
 func (s *Source) acceptFetch(fetched fetchResult) (core.Event, error) {
@@ -121,18 +133,11 @@ func (s *Source) acceptFetch(fetched fetchResult) (core.Event, error) {
 	} else {
 		s.retrying = false
 	}
-	if len(fetched.records) == 0 {
-		return core.Event{}, nil
+	s.bufferRecords(fetched.records)
+	if record := s.buffer.take(); record != nil {
+		return s.deliver(record)
 	}
-	record := fetched.records[0]
-	if p := s.partitions[record.Partition]; p != nil && p.paused {
-		if p.held != nil {
-			return core.Event{}, fmt.Errorf("multiple held records for paused partition")
-		}
-		p.held = record
-		return core.Event{}, nil
-	}
-	return s.deliver(record)
+	return core.Event{}, nil
 }
 
 func (s *Source) deliver(r *kgo.Record) (core.Event, error) {
@@ -173,7 +178,7 @@ func (s *Source) checkRetention(id int32, stamp *int64) {
 	}
 }
 func (s *Source) Pause(id int32, paused bool) error {
-	s.partitions[id].paused = paused
+	s.buffer.pause(s.partitions[id], paused)
 	parts := map[string][]int32{s.plan.Source.Name: {id}}
 	if paused {
 		s.client.PauseFetchPartitions(parts)
@@ -181,6 +186,12 @@ func (s *Source) Pause(id int32, paused bool) error {
 		s.client.ResumeFetchPartitions(parts)
 	}
 	return nil
+}
+func (s *Source) StopPartition(id int32) error {
+	p := s.partitions[id]
+	p.stopped = true
+	s.buffer.discard(p)
+	return s.Pause(id, true)
 }
 func (s *Source) transient(err error) bool {
 	if !errors.Is(transientFailure(err), core.ErrRecoverable) {
@@ -213,5 +224,7 @@ func (s *Source) Close() error {
 	err := s.client.LeaveGroupContext(ctx)
 	s.clientCancel()
 	s.client.CloseAllowingRebalance()
+	s.log.Info("Kafka input buffer",
+		"peak_records", s.buffer.peakRecords, "peak_estimated_bytes", s.buffer.peakBytes, "peak_overshoot_bytes", max(0, s.buffer.peakBytes-s.buffer.target))
 	return err
 }

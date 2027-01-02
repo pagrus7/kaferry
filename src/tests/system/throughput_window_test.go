@@ -20,7 +20,12 @@ func (c *throughputCopy) sustain(ctx context.Context, t *testing.T, p *kgo.Clien
 	gate := producer(t, kgo.TransactionalID(c.group), kgo.TransactionTimeout(5*time.Minute))
 	require.NoError(t, gate.BeginTransaction())
 	require.NoError(t, c.publish(ctx, gate, 0, c.Source))
-	ahead := c.Workers * 800000
+	// A fast group can drain its lead while the feeder waits for acknowledgements.
+	seed := c.SeedPerWorker
+	if seed == 0 {
+		seed = 800000
+	}
+	ahead := c.Workers * seed
 	require.NoError(t, c.publish(ctx, p, c.Source, ahead-c.Source))
 	start := time.Now()
 	workers := make([]*cliProcess, c.Workers)

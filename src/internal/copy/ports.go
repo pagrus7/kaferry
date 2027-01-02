@@ -36,6 +36,8 @@ type Source interface {
 	Poll(context.Context, time.Duration) (Event, error)
 	// Pause suppresses input for this partition until resumed, while retaining ownership.
 	Pause(int32, bool) error
+	// StopPartition releases unread input until the next assignment.
+	StopPartition(int32) error
 	Close() error
 }
 

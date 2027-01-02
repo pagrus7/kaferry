@@ -70,6 +70,7 @@ func (s *Source) Save(ctx context.Context, cursors []core.Cursor) (map[int32]err
 	return map[int32]error{0: nil}, nil
 }
 func (s *Source) Pause(_ int32, pause bool) error { s.paused = pause; return nil }
+func (s *Source) StopPartition(id int32) error    { return s.Pause(id, true) }
 func (s *Source) Close() error                    { return s.session.Close() }
 func (s *Source) DeleteCheckpoint() error {
 	if err := os.Remove(s.path); err != nil && !errors.Is(err, os.ErrNotExist) {

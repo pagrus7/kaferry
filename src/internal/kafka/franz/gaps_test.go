@@ -156,7 +156,7 @@ func TestGapProbesRotateAndExcludePausedOrHeldPartitions(t *testing.T) {
 	}
 	// Given one paused partition and another with a held record.
 	source.partitions[1].paused = true
-	source.partitions[2].held = &kgo.Record{Partition: 2, Offset: 0}
+	source.bufferRecords([]*kgo.Record{{Partition: 2}})
 	proof.calls = nil
 	// When polling tips again.
 	require.NoError(t, source.pollTips(t.Context()))

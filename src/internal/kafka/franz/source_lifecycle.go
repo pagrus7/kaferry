@@ -34,6 +34,7 @@ func (s *Source) lifecycle(ctx context.Context, event lifecycleEvent) error {
 	for n, a := range positioned.Assignments {
 		id := a.Cursor.Partition
 		p := &sourcePartition{position: a.Cursor.Position}
+		s.buffer.discard(s.partitions[id])
 		s.partitions[id] = p
 		s.store.assign(id, positioned.Progress[id])
 		if check, ok := positioned.Retention[id]; ok {
@@ -63,6 +64,7 @@ func (s *Source) lifecycle(ctx context.Context, event lifecycleEvent) error {
 func (s *Source) revoke(event lifecycleEvent) error {
 	err := s.life.Revoke(event.ids, event.lost)
 	for _, id := range event.ids {
+		s.buffer.discard(s.partitions[id])
 		delete(s.partitions, id)
 		s.store.revoke(id)
 		s.client.ResumeFetchPartitions(map[string][]int32{s.plan.Source.Name: {id}})

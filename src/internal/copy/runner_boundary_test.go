@@ -353,3 +353,51 @@ func TestRunnerSaveRequestFailureRemainsFatalAfterFinalSave(t *testing.T) {
 		})
 	}
 }
+
+//kaferry:guarantee caps
+func TestRunnerRechecksDeliveryWhileNextRecordWaits(t *testing.T) {
+	// Given a second record that cannot fit until the first is saved.
+	r, source, sink, store, clock := fixture(t)
+	r.limits.ByteCap = 150
+	require.NoError(t, r.Assign(source.assignments))
+	require.NoError(t, r.input(t.Context(), incoming(0, 0, 30)))
+	require.NoError(t, r.input(t.Context(), incoming(0, 1, 30)))
+	start := clock.Now()
+	// When the first delivery arrives during a paused poll.
+	clock.tick = func() {
+		sink.reports <- Delivery{Token: sink.writes[0]}
+		clock.tick = nil
+	}
+	_, err := r.step(t.Context())
+	require.NoError(t, err)
+	// Then the worker checks the delivery before an ordinary poll interval elapses.
+	require.Less(t, clock.Now().Sub(start), 20*time.Millisecond)
+	require.True(t, source.paused[0])
+	require.Empty(t, store.saves)
+	_, err = r.step(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, int64(1), store.saves[0][0].Position)
+	require.Len(t, sink.writes, 1)
+	require.NoError(t, r.advance(t.Context()))
+	require.Len(t, sink.writes, 2)
+}
+
+//kaferry:guarantee delivery
+func TestRunnerRetriesBusySubmissionBeforeOrdinaryPollExpires(t *testing.T) {
+	// Given a record waiting for the destination queue below the worker caps.
+	r, source, sink, store, clock := fixture(t)
+	require.NoError(t, r.Assign(source.assignments))
+	sink.submit = func(Record, Token) error { return ErrBusy }
+	require.NoError(t, r.input(t.Context(), incoming(0, 0, 30)))
+	start := clock.Now()
+	// When the queue becomes available during a paused poll.
+	clock.tick = func() { sink.submit = nil }
+	_, err := r.step(t.Context())
+	require.NoError(t, err)
+	// Then the worker retries promptly without saving unconfirmed work.
+	require.Less(t, clock.Now().Sub(start), 20*time.Millisecond)
+	require.True(t, source.paused[0])
+	require.NoError(t, r.advance(t.Context()))
+	require.Len(t, sink.writes, 1)
+	require.Empty(t, store.saves)
+}

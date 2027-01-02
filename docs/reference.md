@@ -266,6 +266,8 @@ Values are strings in TOML and SQL. Unknown keys, unsupported values and contrad
 
 Queue/fetch overrides must be positive. Byte queue settings use KiB. Large or compressed batches can exceed fetch ceilings; these do not cap total client memory. The ordinary consumer runs one fetch request at a time; separate requests checking offset gaps can overlap it. Kaferry's uncommitted-work caps remain independent.
 
+Each worker’s Kafka input buffer holds at most the smallest of 64, `worker.record_cap` and `worker.partition_record_cap` records. It targets 1 MiB of estimated input or the smallest worker, partition or fetch byte limit, whichever is lower. A single poll can exceed the target because record sizes become available after polling. Further polling for records waits for room. Paused partitions can fill the buffer. At close, the `Kafka input buffer` log reports peak records, estimated bytes and bytes above target. These figures exclude Kafka client buffers.
+
 `partitioner` is unsupported; select the copy's placement with destination `WITH (PARTITIONING = PRESERVE|KEY)`. Auto-commit/reset, group ID/protocol, read isolation, cooperative assignment, auto topic creation, idempotence, acknowledgements and delivery handling are owned by Kaferry. Kaferry sets these; the corresponding property names are rejected as unsupported. Sources use the SQL group, classic protocol, read-committed and no automatic offset reset. Producers use idempotence and all-ISR acknowledgements. Topic auto-creation is disabled.
 
 ### CLI and exit codes

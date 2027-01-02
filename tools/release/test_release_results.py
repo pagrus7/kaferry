@@ -287,11 +287,23 @@ class ReleaseResultsTest(unittest.TestCase):
         else:
             count, seconds = 300*n, 30
             owners = [str(i % recipe['workers']) for i in range(n)]
-            row.update(measurement_method='destination_offsets_with_backlog', verified_records=40000*n,
-                       samples=[dict(seconds=i, owners=owners, input=[40000]*n, output=[10*i]*n, saved=[10*i]*n)
+            lead = max(40000, recipe.get('seed_per_worker', 0)*recipe['workers']//n)
+            row.update(measurement_method='destination_offsets_with_backlog', verified_records=lead*n,
+                       samples=[dict(seconds=i, owners=owners, input=[lead]*n, output=[10*i]*n, saved=[10*i]*n)
                                 for i in range(1, 41)])
         return dict(row, records=count, elapsed_seconds=seconds, records_per_second=count/seconds,
                     logical_bytes=count*(size+20))
+
+    def test_rejects_missing_worker_seed(self):
+        # Given a four-worker run with sufficient lag but only 640,000 input records.
+        recipe = throughput.SCALING['workers-4']
+        row = self.matrix_row(dict(worker_record_cap=20000), recipe)
+        for sample in row['samples']:
+            sample['input'] = [40000]*recipe['source_partitions']
+        row['verified_records'] = sum(sample['input'])
+        # When checking the window, then reject the missing initial input.
+        with self.assertRaisesRegex(ValueError, 'initial input'):
+            throughput.window(row, recipe)
 
     def test_rejects_duplicate_throughput_cases_before_decoding_their_results(self):
         # Given a failed case followed by an apparently successful retry of the same case.
