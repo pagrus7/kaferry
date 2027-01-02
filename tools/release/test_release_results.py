@@ -276,6 +276,12 @@ class ReleaseResultsTest(unittest.TestCase):
         self.assertEqual(recipes['overlap-8']['workload'], throughput.OVERLAP_PROFILE)
         self.assertEqual(recipes['workers-1']['workload']['name'], 'repeated-keyed-v1')
         self.assertEqual(recipes['workers-1']['workload']['key_count'], 257)
+        self.assertEqual(recipes['producer-headers']['workload']['header_count'], 24)
+        producer = next(r for r in results if r['case'] == 'producer-headers')
+        self.assertAlmostEqual(float(producer['mib_per_second']), 80_000 * 239 / (1 << 20))
+        self.assertEqual(recipes['workers-8']['version'], 3)
+        self.assertEqual(recipes['workers-8']['feeders'], 2)
+        self.assertEqual(recipes['workers-8']['feed_batch_records'], 524288)
 
     def matrix_row(self, common, recipe):
         n, size = recipe['source_partitions'], recipe['value_bytes']
