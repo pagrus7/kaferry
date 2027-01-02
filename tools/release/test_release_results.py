@@ -268,7 +268,7 @@ class ReleaseResultsTest(unittest.TestCase):
         markdown = (self.root / 'report/release-results.md').read_text()
         for suite in throughput.SUITES:
             self.assertIn(f'{suite} CPU', markdown)
-        self.assertEqual(len(results), 20)
+        self.assertEqual(len(results), 21)
         self.assertEqual({r['case'] for r in results}, throughput.RECIPES.keys() | throughput.OVERLAP.keys())
         self.assertTrue(all(float(r['mib_per_second']) > 0 for r in results))
         recipes = {r['case']: json.loads(r['recipe']) for r in results}
@@ -279,9 +279,10 @@ class ReleaseResultsTest(unittest.TestCase):
 
     def matrix_row(self, common, recipe):
         n, size = recipe['source_partitions'], recipe['value_bytes']
+        sets = recipe.get('header_sets', 1)
         profile = dict(name='repeated-keyed-v1', source_compression='none', value_bytes_min_max=[size]*2,
                        value_entropy='repeated-byte', key_count=257, null_key_every=0, zipf_s_v=[0, 0],
-                       seed=0, header_count=3)
+                       seed=0, header_count=3*sets)
         row = dict(common, test='TestThroughput', workload=profile, scenario=recipe, source_partitions=n,
                    destination_partitions=recipe['destination_partitions'], save_count=50, save_seconds=.2)
         count, seconds = recipe['records'], 2
@@ -295,7 +296,7 @@ class ReleaseResultsTest(unittest.TestCase):
                        samples=[dict(seconds=i, owners=owners, input=[lead]*n, output=[10*i]*n, saved=[10*i]*n)
                                 for i in range(1, 41)])
         return dict(row, records=count, elapsed_seconds=seconds, records_per_second=count/seconds,
-                    logical_bytes=count*(size+20))
+                    logical_bytes=count*(size+7+13*sets))
 
     def test_rejects_missing_worker_seed(self):
         # Given a four-worker run with sufficient lag but only 640,000 input records.

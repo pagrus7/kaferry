@@ -164,7 +164,8 @@ The first command with two identical revisions measures noise. Repeat it before 
 | --- | --- |
 | Default, without `--select` | Kafka and file copies. `--archives` adds Avro capture, replay and file copying |
 | `accounting` | 1, 4, 16, 64 or 256 source partitions feeding 16 destination partitions |
-| `bounded` | Accounting cases plus 128-byte and 64 KiB values |
+| `bounded` | Accounting cases plus 128-byte and 64 KiB values and the producer case |
+| `producer-headers` | 128-byte values with eight repetitions of the same three headers (24 total), including duplicate names and null and empty values |
 | `handoff` | All three value sizes with 16 source partitions, plus the one-worker backlog case |
 | `scaling` | 1, 2, 4 or 8 workers in one group on 16 partitions |
 | `fetch` | Source leaders on one or three brokers, then 5 or 25 ms source response delay with distributed leaders |
