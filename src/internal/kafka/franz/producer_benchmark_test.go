@@ -24,7 +24,7 @@ func BenchmarkProducerSubmission(b *testing.B) {
 			config := map[string]string{"message.timestamp.type": "CreateTime", "message.timestamp.difference.max.ms": "9223372036854775807"}
 			s := &Sink{client: immediateProducer{}, topic: "test", configuration: config,
 				settings:     settings{delivery: time.Minute, queueRecords: 64, queueBytes: 1 << 20, messageBytes: 1 << 20},
-				lastMetadata: now, clock: core.RealClock{}, reports: make(chan core.Delivery, 64)}
+				lastMetadata: now, clock: &sinkClock{now: now}, reports: make(chan core.Delivery, 64)}
 			r := core.Record{Key: []byte("key-001"), Value: make([]byte, 128), TimestampMS: new(now.UnixMilli())}
 			for range count {
 				r.Headers = append(r.Headers, core.Header{Name: "dup", Value: []byte{1}})

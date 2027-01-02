@@ -114,12 +114,9 @@ func (c *throughputCopy) sustain(ctx context.Context, t *testing.T, p *kgo.Clien
 	c.drain(ctx, t, workers)
 }
 
-// Each partition stays with one producer because the partition count
-// is divisible by the number of feeders and every batch starts on partition zero.
+// A producer owns a disjoint set of partitions within each batch.
+// Finish every flush before publishing the next batch.
 func (c *throughputCopy) feed(ctx context.Context, producers []*kgo.Client, start, end int) error {
-	if len(producers) == 1 {
-		return c.publish(ctx, producers[0], start, end, 1)
-	}
 	results := make(chan error, len(producers))
 	for i, p := range producers {
 		go func() { results <- c.publish(ctx, p, start+i, end, len(producers)) }()
