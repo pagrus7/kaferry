@@ -399,3 +399,35 @@ func TestReplayEvictsByRawSizeAndRecency(t *testing.T) {
 	require.Equal(t, 5, meter.blocks)
 	require.Equal(t, 1, meter.peak)
 }
+
+//kaferry:guarantee replay
+func TestReplayCacheHonorsExplicitEightBlockLimit(t *testing.T) {
+	// Given nine small files sharing a single open handle.
+	root := t.TempDir()
+	var files []File
+	for id := range 9 {
+		files = append(files, writeFile(t, root, id+1, records(42, 43), 0))
+	}
+	for _, tc := range []struct {
+		name   string
+		blocks *int
+		loads  int
+	}{{"automatic", nil, 9}, {"explicit", new(8), 18}} {
+		t.Run(tc.name, func(t *testing.T) {
+			meter := &measuredOpener{Opener: NewCatalog(root, codec(t), NativeFiles{})}
+			pool, err := NewPool(meter, CacheLimits(1, tc.blocks, 8<<20))
+			require.NoError(t, err)
+			defer pool.Close()
+			// When revisiting the files in order, only the smaller cache must reload them.
+			for range 2 {
+				for _, f := range files {
+					r, _, err := pool.Read(f, initial(f))
+					require.NoError(t, err)
+					require.Equal(t, record(42), r)
+				}
+			}
+			require.Equal(t, tc.loads, meter.blocks)
+			require.Equal(t, 1, meter.peak)
+		})
+	}
+}

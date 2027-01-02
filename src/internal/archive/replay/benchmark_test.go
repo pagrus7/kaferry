@@ -44,10 +44,11 @@ func BenchmarkReplayWorkingSet(b *testing.B) {
 	for _, shape := range []struct {
 		name        string
 		count, size int
-	}{{"small", 64, 128}, {"typical", 48, 4096}, {"near-limit", 2, 127 << 10}} {
+		frame       int64
+	}{{"small", 64, 128, 64 << 20}, {"typical", 48, 4096, 64 << 20}, {"near-limit", 2, 127 << 10, avro.BlockTarget}} {
 		b.Run(shape.name, func(b *testing.B) {
 			root := b.TempDir()
-			c, err := avro.New(avro.BlockTarget)
+			c, err := avro.New(shape.frame)
 			require.NoError(b, err)
 			catalog := NewCatalog(root, c, NativeFiles{})
 			values := make([]avro.Record, shape.count)
@@ -61,13 +62,13 @@ func BenchmarkReplayWorkingSet(b *testing.B) {
 					f := writeWithCodec(b, root, len(files)+1, values, 0, c)
 					files = append(files, Progress{File: f, Next: initial(f)})
 				}
-				benchmarkCursors(b, catalog, files, shape.count)
+				benchmarkCursors(b, catalog, files, shape.count, shape.frame)
 			}
 		})
 	}
 }
 
-func benchmarkCursors(b *testing.B, catalog *Catalog, files []Progress, count int) {
+func benchmarkCursors(b *testing.B, catalog *Catalog, files []Progress, count int, frame int64) {
 	n := len(files)
 	for _, skip := range []int{0, count / 2} {
 		progress := append([]Progress(nil), files...)
@@ -80,7 +81,7 @@ func benchmarkCursors(b *testing.B, catalog *Catalog, files []Progress, count in
 			blocks *int
 		}{{"auto", nil}, {"8", new(8)}, {"32", new(32)}} {
 			b.Run(fmt.Sprintf("files-%d/skip-%d/cache-%s", n, skip, mode.name), func(b *testing.B) {
-				runOverlap(b, catalog, progress, CacheLimits(32, mode.blocks, avro.BlockTarget), n*(count-skip))
+				runOverlap(b, catalog, progress, CacheLimits(32, mode.blocks, frame), n*(count-skip))
 			})
 		}
 	}
