@@ -50,12 +50,6 @@ type Pool struct {
 }
 
 func NewPool(opener Opener, limits Limits) (*Pool, error) {
-	if limits.OpenFiles == 0 {
-		limits.OpenFiles = 32
-	}
-	if limits.Blocks == 0 {
-		limits.Blocks = 8
-	}
 	if limits.OpenFiles < 1 || limits.Blocks < 1 {
 		return nil, errors.New("replay file and block budgets must be positive")
 	}

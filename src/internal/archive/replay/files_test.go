@@ -132,7 +132,7 @@ func TestRestartUsesPhysicalCursorsAndIgnoresNewFiles(t *testing.T) {
 	// A new group sees the additional completed file too.
 	q := query()
 	q.Group = "new-replay-group"
-	fresh := diskSession(t, root, checkpoints, q, Limits{})
+	fresh := diskSession(t, root, checkpoints, q, testLimits())
 	got := drain(t, fresh)
 	require.Len(t, got, 6)
 	require.EqualValues(t, 41, got[0].Offset)
@@ -148,7 +148,7 @@ func TestIncompleteRestartRejectsMissingResizedOrModifiedSelectedInput(t *testin
 			later := records(50)
 			later[0].Source.Partition = 1
 			writeFile(t, root, 2, later, 0)
-			s := diskSession(t, root, checkpoints, query(), Limits{})
+			s := diskSession(t, root, checkpoints, query(), testLimits())
 			item, err := s.Next()
 			require.NoError(t, err)
 			require.NoError(t, s.Checkpoint(item.Next))
@@ -167,7 +167,7 @@ func TestIncompleteRestartRejectsMissingResizedOrModifiedSelectedInput(t *testin
 			}
 			// When resuming, then even the already consumed file must still match its pinned contents.
 			catalog := NewCatalog(root, codec(t), NativeFiles{})
-			pool, err := NewPool(catalog, Limits{})
+			pool, err := NewPool(catalog, testLimits())
 			require.NoError(t, err)
 			defer pool.Close()
 			journal, err := NewJournal(checkpoints, query().Group, NativeGroupFiles{}, checkpoint.DurableWriter{})
@@ -188,7 +188,7 @@ func TestReplayWritesOnlyToExternalCheckpointDirectory(t *testing.T) {
 	require.NoError(t, os.Chmod(root, 0500))
 	t.Cleanup(func() { require.NoError(t, os.Chmod(root, 0700)) })
 	// When replaying and saving, then the input archive remains unchanged.
-	s := diskSession(t, root, checkpoints, query(), Limits{})
+	s := diskSession(t, root, checkpoints, query(), testLimits())
 	require.Equal(t, records(42, 43), drain(t, s))
 	after, err := NewCatalog(root, codec(t), NativeFiles{}).describe(f.name(), true, nil)
 	require.NoError(t, err)
@@ -270,7 +270,7 @@ func TestRestartSkipsConsumedFilesAndResumesAtNextBlock(t *testing.T) {
 	root, checkpoints := t.TempDir(), t.TempDir()
 	writeFile(t, root, 1, records(42), 0)
 	writeFile(t, root, 2, records(43, 44, 45, 46), 2)
-	s := diskSession(t, root, checkpoints, query(), Limits{})
+	s := diskSession(t, root, checkpoints, query(), testLimits())
 	for range 4 {
 		_, err := s.Next()
 		require.NoError(t, err)
@@ -278,7 +278,7 @@ func TestRestartSkipsConsumedFilesAndResumesAtNextBlock(t *testing.T) {
 	require.NoError(t, s.Checkpoint(3))
 	require.NoError(t, s.Close())
 	// When restarting, then only the second block is returned and the group completes.
-	resumed := diskSession(t, root, checkpoints, query(), Limits{})
+	resumed := diskSession(t, root, checkpoints, query(), testLimits())
 	require.Equal(t, records(45, 46), drain(t, resumed))
 	require.True(t, resumed.saved.Complete)
 }
@@ -309,7 +309,7 @@ func TestMalformedCompletedInputFailsBeforeOutputOrProgress(t *testing.T) {
 			store := &memoryCheckpoints{}
 			catalog := NewCatalog(root, codec(t), NativeFiles{})
 			meter := &measuredOpener{Opener: catalog}
-			pool, err := NewPool(meter, Limits{})
+			pool, err := NewPool(meter, testLimits())
 			require.NoError(t, err)
 			defer pool.Close()
 			// When selecting or reading, then malformed input cannot produce records or advance progress.

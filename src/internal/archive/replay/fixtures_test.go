@@ -123,6 +123,8 @@ func drain(t testing.TB, s *Session) []avro.Record {
 	}
 	return result
 }
+func testLimits() Limits { return CacheLimits(32, nil, 8<<20) }
+
 func codec(t testing.TB) *avro.Codec {
 	t.Helper()
 	c, err := avro.New(8 << 20)

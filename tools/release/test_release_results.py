@@ -237,7 +237,7 @@ class ReleaseResultsTest(unittest.TestCase):
         self.assertTrue(all(item['workload'] == {'name': 'not recorded'} for item in report['measurements']))
 
     def test_matrix_survives_collection_and_checksummed_history_export(self):
-        # Given all three jobs and the two archive measurements from the separate load job.
+        # Given all three jobs and the archive measurements from the separate load job.
         load = self.root / 'qualification-load'
         env = json.loads((load / 'load.environment.json').read_text())
         env['broker_images'] = '{"broker": {"ID": "fixture"}}'

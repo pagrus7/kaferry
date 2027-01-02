@@ -19,7 +19,7 @@ func TestReplayRejectsOffsetsDecreasingBetweenBlocks(t *testing.T) {
 	catalog := NewCatalog(root, codec(t), NativeFiles{})
 	selected, err := catalog.Select(nil)
 	require.NoError(t, err)
-	pool, err := NewPool(catalog, Limits{})
+	pool, err := NewPool(catalog, testLimits())
 	require.NoError(t, err)
 	defer pool.Close()
 	// When reading across blocks, then each offset must follow the previous block's last offset.
@@ -78,7 +78,7 @@ func TestBadCursorAndChangedHandleFailBeforeReturningRecords(t *testing.T) {
 	wrong.Size++
 	_, err := catalog.Open(wrong)
 	require.ErrorContains(t, err, "changed")
-	pool, err := NewPool(catalog, Limits{})
+	pool, err := NewPool(catalog, testLimits())
 	require.NoError(t, err)
 	defer pool.Close()
 	_, _, err = pool.Read(f, Position{Block: f.Start, Record: 10, Previous: 42})
@@ -91,7 +91,7 @@ func TestPoolReleasesAllHandlesEvenWhenCloseFails(t *testing.T) {
 	a := writeFile(t, root, 1, records(42), 0)
 	b := writeFile(t, root, 2, records(43), 0)
 	meter := &measuredOpener{Opener: NewCatalog(root, codec(t), NativeFiles{})}
-	pool, err := NewPool(meter, Limits{})
+	pool, err := NewPool(meter, testLimits())
 	require.NoError(t, err)
 	for _, f := range []File{a, b} {
 		_, _, err = pool.Read(f, initial(f))
@@ -137,7 +137,7 @@ func TestReplayRejectsRecordHeaderDisagreementBeforeOutput(t *testing.T) {
 			}
 			writeForeign(t, root, meta, source, 42)
 			catalog := NewCatalog(root, codec(t), NativeFiles{})
-			pool, err := NewPool(catalog, Limits{})
+			pool, err := NewPool(catalog, testLimits())
 			require.NoError(t, err)
 			defer pool.Close()
 			store := &memoryCheckpoints{}
