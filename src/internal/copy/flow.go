@@ -19,6 +19,9 @@ type deferredInput struct {
 // flow owns input waiting for admission, including its following EOF. Such input
 // has no tracker token yet. Runner owns submissions already admitted to tracking.
 type flow struct {
+	// When steady, every stop is applied and no partition is at its work cap.
+	// Ownership changes, stops and new work at a limit require a fresh scan.
+	steady      bool
 	deferred    *deferredInput
 	peakRecords int
 	peakBytes   int64
@@ -53,6 +56,11 @@ func (f *flow) full(work workCounts, limits Settings) bool {
 	return n >= limits.RecordCap || b >= limits.ByteCap || f.deferred != nil
 }
 
+func partitionFull(work workCounts, id int32, limits Settings) bool {
+	n, b := work.Work(id)
+	return n >= limits.PartitionRecordCap || b >= limits.PartitionByteCap
+}
+
 func (f *flow) commitDue(now time.Time, work workCounts, partitions map[int32]*partition, limits Settings) bool {
 	if now.Before(f.retryAt) {
 		return false
@@ -64,9 +72,11 @@ func (f *flow) commitDue(now time.Time, work workCounts, partitions map[int32]*p
 	if n >= limits.RecordCap || b >= limits.ByteCap {
 		return true
 	}
+	if f.steady {
+		return false
+	}
 	for id := range partitions {
-		n, b := work.Work(id)
-		if n >= limits.PartitionRecordCap || b >= limits.PartitionByteCap {
+		if partitionFull(work, id, limits) {
 			return true
 		}
 	}
@@ -79,9 +89,18 @@ func (r *Runner) shouldCommit() bool {
 
 func (r *Runner) pause() error {
 	full := r.pending != nil || r.flow.full(r.tracker, r.limits)
+	if r.flow.steady && !full {
+		return nil
+	}
+	r.flow.steady = !full
 	for id, p := range r.partitions {
-		n, b := r.tracker.Work(id)
-		paused := full || p.stop != nil || n >= r.limits.PartitionRecordCap || b >= r.limits.PartitionByteCap
+		atLimit := partitionFull(r.tracker, id, r.limits)
+		paused := full || p.stop != nil || atLimit
+		// A stopped partition remains paused until it is revoked. A partition
+		// paused at a work limit must be checked again after a save.
+		if atLimit {
+			r.flow.steady = false
+		}
 		if paused != p.paused {
 			if err := r.source.Pause(id, paused); err != nil {
 				return err

@@ -51,6 +51,7 @@ func NewRunner(source Source, sink Sink, store ProgressStore, clock Clock, logge
 	return &Runner{source: source, sink: sink, store: store, clock: clock, log: logger, plan: p, limits: limits, tracker: tracker, partitions: make(map[int32]*partition), stop: stop, observer: observer, progressInterval: interval}
 }
 func (r *Runner) Assign(assignments []Assignment) error {
+	r.flow.steady = false
 	r.assignmentSeen = true
 	if len(assignments) == 0 && len(r.partitions) == 0 {
 		r.idleSince = r.clock.Now()
@@ -63,6 +64,7 @@ func (r *Runner) Assign(assignments []Assignment) error {
 	return nil
 }
 func (r *Runner) Revoke(partitions []int32, lost bool) error {
+	r.flow.steady = false
 	if !lost {
 		if err := r.save(partitions, r.released); err != nil {
 			r.failure = err
@@ -166,7 +168,7 @@ func (r *Runner) advance(ctx context.Context) error {
 	if err := r.submitPending(ctx); err != nil {
 		return err
 	}
-	if r.workerStopReached() {
+	if r.workerStopReached() || r.flow.steady {
 		return nil
 	}
 	for id, p := range r.partitions {
@@ -217,6 +219,7 @@ func (r *Runner) input(ctx context.Context, input Input) error {
 		return fmt.Errorf("source delivered a record while intake was paused")
 	}
 	if p.reachedHigh(input.Cursor.Position) {
+		r.flow.steady = false
 		cursor := Cursor{Partition: input.Cursor.Partition, Position: *p.high}
 		err := r.tracker.Advance(cursor)
 		p.position = cursor.Position
@@ -238,6 +241,9 @@ func (r *Runner) input(ctx context.Context, input Input) error {
 		return err
 	}
 	p.position = input.Next
+	if r.flow.steady {
+		r.flow.steady = !p.reachedHigh(input.Next) && !partitionFull(r.tracker, input.Cursor.Partition, r.limits)
+	}
 	r.flow.observe(r.tracker)
 	if filtered, err := r.filterInput(p.window, input.Record, token); filtered || err != nil {
 		return err
@@ -260,6 +266,7 @@ func (r *Runner) stopAtTimestamp(p *partition, input Input) (bool, error) {
 	if err := r.tracker.Advance(input.Cursor); err != nil {
 		return false, err
 	}
+	r.flow.steady = false
 	p.stop = &Stop{Reason: StopTimestamp, At: input.Cursor.Position}
 	r.timestampStops++
 	r.log.Info("partition stopped", "reason", StopTimestamp, "partition", input.Cursor.Partition, "position", input.Cursor.Position, "timestamp", *input.Record.TimestampMS, "upper", *p.window.Upper, "past_upper_ms", *input.Record.TimestampMS-*p.window.Upper, "future_dated", *input.Record.TimestampMS > r.clock.Now().Add(time.Minute).UnixMilli())
@@ -359,6 +366,7 @@ func (r *Runner) deliveries() error {
 	}
 }
 func (r *Runner) eof(cursor Cursor) error {
+	r.flow.steady = false
 	if r.workerStopReached() {
 		return nil
 	}

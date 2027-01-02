@@ -129,3 +129,53 @@ func TestBoundedCopyDoesNotCompleteWhenItsEndCannotBeSaved(t *testing.T) {
 	require.Equal(t, uint64(1), r.confirmed)
 	require.Zero(t, r.tracker.Saved(0))
 }
+
+//kaferry:guarantee caps
+func TestPartialSaveResumesOnlyThePartitionWithRoom(t *testing.T) {
+	// Given two partitions at their cap and an outstanding delivery on partition 0.
+	r, source, sink, store, clock := fixture(t)
+	r.limits.PartitionRecordCap = 2
+	r.flow.lastCommit = clock.Now()
+	require.NoError(t, r.Assign([]Assignment{{Cursor: Cursor{Partition: 0}}, {Cursor: Cursor{Partition: 1}}}))
+	require.NoError(t, r.pause())
+	for _, id := range []int32{0, 1} {
+		for pos := range int64(2) {
+			require.NoError(t, r.input(t.Context(), incoming(id, pos, 1)))
+			if id != 0 || pos == 0 {
+				sink.reports <- Delivery{Token: sink.writes[len(sink.writes)-1]}
+			}
+		}
+	}
+	require.NoError(t, r.advance(t.Context()))
+	require.NoError(t, r.pause())
+	require.True(t, source.paused[0])
+	require.True(t, source.paused[1])
+
+	// When only partition 1 saves, then only it can take more work.
+	store.fail = map[int32]error{0: MarkRecoverable(errors.New("retry"))}
+	require.NoError(t, r.checkpoint(t.Context()))
+	require.NoError(t, r.pause())
+	require.True(t, source.paused[0])
+	require.False(t, source.paused[1])
+	require.False(t, r.shouldCommit())
+	clock.Sleep(time.Second)
+	require.True(t, r.shouldCommit())
+	count, size := r.tracker.Total()
+	require.Equal(t, 2, count)
+	require.Equal(t, 2*incoming(0, 0, 1).Record.Size(), size)
+
+	// When ownership changes, then the late delivery cannot settle the replay.
+	require.NoError(t, r.Revoke([]int32{0}, false))
+	require.NoError(t, r.Assign([]Assignment{{Cursor: Cursor{Partition: 0}}}))
+	first := incoming(0, 0, 1)
+	require.NoError(t, r.input(t.Context(), first))
+	sink.reports <- Delivery{Token: sink.writes[4]}
+	replay := incoming(0, 1, 2)
+	require.NoError(t, r.input(t.Context(), replay))
+	sink.reports <- Delivery{Token: sink.writes[1]}
+	require.NoError(t, r.advance(t.Context()))
+	require.Equal(t, int64(1), r.tracker.Confirmed(0).Position)
+	count, size = r.tracker.Total()
+	require.Equal(t, 2, count)
+	require.Equal(t, first.Record.Size()+replay.Record.Size(), size)
+}
