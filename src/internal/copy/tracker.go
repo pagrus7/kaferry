@@ -17,16 +17,25 @@ type partitionProgress struct {
 	bytes      int64
 }
 type Tracker struct {
+	records    int
+	bytes      int64
 	partitions map[int32]*partitionProgress
 	generation uint64
 }
 
 func NewTracker() *Tracker { return &Tracker{partitions: make(map[int32]*partitionProgress)} }
 func (t *Tracker) Assign(cursor Cursor) {
+	t.Revoke(cursor.Partition)
 	t.generation++
 	t.partitions[cursor.Partition] = &partitionProgress{generation: t.generation, committed: cursor.Position}
 }
-func (t *Tracker) Revoke(partition int32) { delete(t.partitions, partition) }
+func (t *Tracker) Revoke(partition int32) {
+	if p := t.partitions[partition]; p != nil {
+		t.records -= len(p.entries)
+		t.bytes -= p.bytes
+		delete(t.partitions, partition)
+	}
+}
 
 func (t *Tracker) Observe(cursor Cursor, next, bytes int64) (Token, error) {
 	return t.observe(cursor, next, bytes, false)
@@ -53,6 +62,8 @@ func (t *Tracker) observe(cursor Cursor, next, bytes int64, resolved bool) (Toke
 	e := entry{next: next, bytes: bytes, resolved: resolved, position: cursor.Position}
 	p.entries = append(p.entries, e)
 	p.bytes += bytes
+	t.records++
+	t.bytes += bytes
 	return token, nil
 }
 
@@ -124,8 +135,10 @@ func (t *Tracker) Committed(cursor Cursor) {
 			break
 		}
 		p.bytes -= e.bytes
+		t.bytes -= e.bytes
 		n++
 	}
+	t.records -= n
 	p.entries = p.entries[n:]
 	p.committed = cursor.Position
 }
@@ -134,13 +147,7 @@ func (t *Tracker) Work(partition int32) (int, int64) {
 	return len(p.entries), p.bytes
 }
 func (t *Tracker) Total() (int, int64) {
-	var records int
-	var bytes int64
-	for _, p := range t.partitions {
-		records += len(p.entries)
-		bytes += p.bytes
-	}
-	return records, bytes
+	return t.records, t.bytes
 }
 func (t *Tracker) Resolved(partition int32) bool {
 	p := t.partitions[partition]
