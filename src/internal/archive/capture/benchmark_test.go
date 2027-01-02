@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,8 +15,8 @@ import (
 type timedFiles struct {
 	NativeFiles
 	delay     time.Duration
-	syncNanos atomic.Int64
-	syncCount atomic.Int64
+	syncNanos int64
+	syncCount int64
 }
 
 type timedFile struct {
@@ -37,8 +36,8 @@ func (f *timedFile) Sync() error {
 	start := time.Now()
 	time.Sleep(f.owner.delay)
 	err := f.DataFile.Sync()
-	f.owner.syncNanos.Add(time.Since(start).Nanoseconds())
-	f.owner.syncCount.Add(1)
+	f.owner.syncNanos += time.Since(start).Nanoseconds()
+	f.owner.syncCount++
 	return err
 }
 
@@ -67,8 +66,8 @@ func benchmarkCheckpoint(b *testing.B, parts, size int, delay time.Duration, rot
 	r.Value = make([]byte, size)
 	const records = 1024
 	var elapsed time.Duration
-	files.syncNanos.Store(0)
-	files.syncCount.Store(0)
+	files.syncNanos = 0
+	files.syncCount = 0
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := range b.N {
@@ -90,8 +89,8 @@ func benchmarkCheckpoint(b *testing.B, parts, size int, delay time.Duration, rot
 	}
 	b.StopTimer()
 	b.ReportMetric(float64(records*b.N)/b.Elapsed().Seconds(), "records/s")
-	b.ReportMetric(float64(files.syncCount.Load())/float64(b.N), "syncs/op")
-	b.ReportMetric(float64(files.syncNanos.Load())/float64(b.N), "sync-ns/op")
+	b.ReportMetric(float64(files.syncCount)/float64(b.N), "syncs/op")
+	b.ReportMetric(float64(files.syncNanos)/float64(b.N), "sync-ns/op")
 	b.ReportMetric(float64(elapsed.Nanoseconds())/float64(b.N), "flush-ns/op")
 	// Reopen before verification so private files must survive recovery.
 	require.NoError(b, store.Close())

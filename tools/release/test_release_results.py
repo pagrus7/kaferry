@@ -241,6 +241,7 @@ class ReleaseResultsTest(unittest.TestCase):
         load = self.root / 'qualification-load'
         env = json.loads((load / 'load.environment.json').read_text())
         env['broker_images'] = '{"broker": {"ID": "fixture"}}'
+        env.update(temp_filesystem='ext4', filesystem_block_bytes=4096)
         (load / 'load.environment.json').write_text(json.dumps(env))
         common = dict(binary_sha256=self.digest, passed=True, skipped=False, worker_record_cap=20000,
                       worker_byte_cap=128 << 20, sampled_peak_rss_bytes=1 << 20, child_cpu_seconds=1,
@@ -278,6 +279,11 @@ class ReleaseResultsTest(unittest.TestCase):
         self.assertEqual({r['case'] for r in results}, throughput.RECIPES.keys() | throughput.ARCHIVE.keys())
         self.assertTrue(all(float(r['mib_per_second']) > 0 for r in results))
         recipes = {r['case']: json.loads(r['recipe']) for r in results}
+        self.assertEqual(recipes['capture']['source_partitions'], 4)
+        self.assertEqual(recipes['capture']['workload']['name'], 'cyclic-v1')
+        capture_row = next(r for r in results if r['case'] == 'capture')
+        self.assertEqual(capture_row['temp_filesystem'], 'ext4')
+        self.assertEqual(capture_row['filesystem_block_bytes'], '4096')
         self.assertEqual(recipes['overlap-default']['archive_replay_blocks'], 'default')
         self.assertEqual(recipes['overlap-8']['workload'], throughput.OVERLAP_PROFILE)
         self.assertEqual(recipes['workers-1']['workload']['name'], 'repeated-keyed-v1')
