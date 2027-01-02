@@ -44,6 +44,19 @@ func TestBufferedPartitionsTakeTurnsAndKeepTheirOwnOrder(t *testing.T) {
 	require.Zero(t, s.buffer.records)
 }
 
+func TestPauseKeepsNextReadyPartitionInTurn(t *testing.T) {
+	// Given three ready partitions with more input on the first after its turn.
+	s, _ := sourceFixture(t)
+	s.partitions[1] = &sourcePartition{}
+	s.partitions[2] = &sourcePartition{}
+	s.bufferRecords([]*kgo.Record{{Partition: 0}, {Partition: 0}, {Partition: 1}, {Partition: 2}})
+	require.Equal(t, int32(0), s.buffer.take().Partition)
+	// When the first partition pauses, then the next two keep their turns.
+	require.NoError(t, s.Pause(0, true))
+	require.Equal(t, int32(1), s.buffer.take().Partition)
+	require.Equal(t, int32(2), s.buffer.take().Partition)
+}
+
 func TestWorkerBufferShrinksRequestsAndReleasesStoppedRecords(t *testing.T) {
 	// Given two partitions sharing four slots and a small byte allowance.
 	s, _ := sourceFixture(t)
