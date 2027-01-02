@@ -4,6 +4,7 @@ package compat
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"testing"
@@ -19,14 +20,14 @@ func (c *throughputCopy) sustain(ctx context.Context, t *testing.T, p *kgo.Clien
 	// An open transaction holds the readable end at zero while we seed a backlog.
 	gate := producer(t, kgo.TransactionalID(c.group), kgo.TransactionTimeout(5*time.Minute))
 	require.NoError(t, gate.BeginTransaction())
-	require.NoError(t, c.publish(ctx, gate, 0, c.Source))
+	require.NoError(t, c.publish(ctx, gate, 0, c.Source, 1))
 	// A fast group can drain its lead while the feeder waits for acknowledgements.
 	seed := c.SeedPerWorker
 	if seed == 0 {
 		seed = 800000
 	}
 	ahead := c.Workers * seed
-	require.NoError(t, c.publish(ctx, p, c.Source, ahead-c.Source))
+	require.NoError(t, c.publish(ctx, p, c.Source, ahead, 1))
 	start := time.Now()
 	workers := make([]*cliProcess, c.Workers)
 	path := testBinary(t)
@@ -39,6 +40,16 @@ func (c *throughputCopy) sustain(ctx context.Context, t *testing.T, p *kgo.Clien
 	owners := c.owners(ctx, t)
 	r.ReadySeconds = time.Since(start).Seconds()
 	// Limit the excess input to bound drain time on slow routes.
+	// Group more sends between flushes when a fast worker group needs a sustained lead.
+	batchSize := c.FeedBatch
+	if batchSize <= 0 {
+		batchSize = 65536
+	}
+	producers := []*kgo.Client{p}
+	for len(producers) < c.Feeders {
+		producers = append(producers, producer(t, kgo.MaxBufferedBytes(32<<20)))
+	}
+	require.Zero(t, c.Source%len(producers))
 	feed, stop := context.WithCancel(ctx)
 	defer stop()
 	target := make(chan int, 1)
@@ -56,8 +67,8 @@ func (c *throughputCopy) sustain(ctx context.Context, t *testing.T, p *kgo.Clien
 				return
 			case n := <-target:
 				for count < n && feed.Err() == nil {
-					batch := min(65536, n-count)
-					if err := c.publish(ctx, p, count, batch); err != nil {
+					batch := min(batchSize, n-count)
+					if err := c.feed(ctx, producers, count, count+batch); err != nil {
 						done <- result{count, err}
 						return
 					}
@@ -101,6 +112,20 @@ func (c *throughputCopy) sustain(ctx context.Context, t *testing.T, p *kgo.Clien
 	require.Positive(t, r.Records)
 	r.RecordsPerSecond = float64(r.Records) / r.ElapsedSeconds
 	c.drain(ctx, t, workers)
+}
+
+// A producer owns a disjoint set of partitions within each batch.
+// Finish every flush before publishing the next batch.
+func (c *throughputCopy) feed(ctx context.Context, producers []*kgo.Client, start, end int) error {
+	results := make(chan error, len(producers))
+	for i, p := range producers {
+		go func() { results <- c.publish(ctx, p, start+i, end, len(producers)) }()
+	}
+	var err error
+	for range producers {
+		err = errors.Join(err, <-results)
+	}
+	return err
 }
 
 func sumOffsets(values []int64) int {

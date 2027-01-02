@@ -26,9 +26,11 @@ def replicated(**settings):
 
 BOUNDED = {f'partitions-{n}': kafka(n) for n in (1, 4, 16, 64, 256)}
 BOUNDED.update({'value-128': kafka(size=128), 'value-65536': kafka(size=65536, records=8192)})
+BOUNDED['producer-headers'] = dict(kafka(size=128), header_sets=8)
 SCALING = {f'workers-{n}': kafka(size=128, records=0, workers=n) for n in (1, 2, 4, 8)}
 for workers in (4, 8):
     SCALING[f'workers-{workers}'].update(version=2, seed_per_worker=4000000)
+SCALING['workers-8'].update(version=3, feed_batch_records=524288, feeders=2)
 REPLICATED = {f'leaders-{n}': replicated(leaders=n) for n in (1, 3)}
 for side in ('source', 'destination'):
     for delay in (5, 25):
@@ -129,16 +131,17 @@ def validate(case, item, digest):
         size = sum(len(f'{file}:{offset}') for file in range(16) for offset in range(1000))
     else:
         recipe = RECIPES[case]
+        sets = recipe.get('header_sets', 1)
         expected = dict(name='repeated-keyed-v1', source_compression='none', value_bytes_min_max=[recipe['value_bytes']]*2,
-                        value_entropy='repeated-byte', key_count=257, null_key_every=0, zipf_s_v=[0, 0], seed=0, header_count=3)
+                        value_entropy='repeated-byte', key_count=257, null_key_every=0, zipf_s_v=[0, 0], seed=0, header_count=3*sets)
         if (item['test'] != 'TestThroughput' or item['scenario'] != recipe or
                 item['workload'] != expected or item.get('save_count', 0) < recipe['workers'] or
                 not math.isfinite(item['save_seconds']) or item['save_seconds'] < 0 or
                 any(item[k] != recipe[k] for k in ('source_partitions', 'destination_partitions'))):
             raise ValueError(f'{case}: mismatched recipe')
         count = recipe['records'] or window(item, recipe)
-        # Seven key bytes and three headers (trace + two value bytes, dup, dup).
-        size = count * (recipe['value_bytes'] + 20)
+        # Seven key bytes and sets of three headers (trace + two value bytes, dup, dup).
+        size = count * (recipe['value_bytes'] + 7 + 13*sets)
     bounded = case in OVERLAP or RECIPES[case]['records']
     method = 'sql_release_to_exit' if bounded else 'destination_offsets_with_backlog'
     if (item['measurement_method'] != method or n != count or item['logical_bytes'] != size or
