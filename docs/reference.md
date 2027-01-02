@@ -219,7 +219,7 @@ Optional keys in TOML's `[worker]` table; byte values are integers:
 | `max_frame_bytes` | 67108864 (64 MiB) | Maximum decoded Avro block |
 | `archive_capture_open_files` | 1024 | Open capture files; reaching this budget rotates the least recently used file |
 | `archive_replay_open_files` | 32 | Open replay handles |
-| `archive_replay_blocks` | 8 | Cached replay blocks; overlapping files beyond this budget repeat decoding |
+| `archive_replay_blocks` | Automatic | Maximum cached replay blocks. Overlapping files beyond the cache capacity repeat decoding |
 | `delivery_timeout` | `'60s'` | Delivery deadline and queue-full wait |
 | `shutdown_timeout` | `'30s'` | Whole-process stop deadline |
 | `idle_exit` | `'30s'` | Wait after an empty assignment before exit 3 |
@@ -228,7 +228,7 @@ Optional keys in TOML's `[worker]` table; byte values are integers:
 
 Caps must be positive; `max_frame_bytes` is at most 4,294,967,295. Durations are positive Go duration strings, except `progress_interval` permits zero; `delivery_timeout` is 1 ms–2,147,483,647 ms. `checkpoint_dir` must not be empty. Unknown keys fail.
 
-Replay can cache eight decoded blocks of up to 64 MiB each (512 MiB of raw block data at the defaults), independently of the worker work cap. Decoding, records and client buffers add memory; these settings do not cap total process memory. Lowering `archive_replay_blocks` reduces the cache count. Lowering `max_frame_bytes` can reject archives whose headers declare a larger block limit, even if their actual blocks are small.
+Omit `archive_replay_blocks` to cache up to 32 blocks within eight times `max_frame_bytes` (512 MiB of decompressed block data at the defaults). Set an explicit count to use that many slots, each up to `max_frame_bytes`. For example, 32 explicit slots can hold up to 2 GiB at the default block limit. Both modes are independent of the worker work cap. Decoding, records and client buffers add memory. Lowering `max_frame_bytes` can reject archives whose headers declare a larger block limit, even if their actual blocks are small.
 
 Caps include delivered records whose source progress is not yet saved. Output acknowledgement precedes progress saving; a crash in between can repeat writes. At a cap, reading pauses until progress is saved. One oversized record may proceed alone.
 

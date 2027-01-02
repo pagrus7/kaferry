@@ -63,7 +63,7 @@ func archiveRecords(t *testing.T, root string) []avro.Record {
 	catalog := replay.NewCatalog(root, codec, replay.NativeFiles{})
 	selection, err := catalog.Select(nil)
 	require.NoError(t, err)
-	pool, err := replay.NewPool(catalog, replay.Limits{})
+	pool, err := replay.NewPool(catalog, replay.CacheLimits(32, nil, 64<<20))
 	require.NoError(t, err)
 	defer pool.Close()
 	progress := make([]replay.Progress, len(selection.Files))

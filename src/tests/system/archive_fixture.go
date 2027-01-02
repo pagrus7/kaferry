@@ -101,7 +101,7 @@ func scanArchive(t *testing.T, path string, visit func(core.Record)) {
 	selection, err := catalog.Select(nil)
 	require.NoError(t, err)
 	require.Zero(t, selection.PrivateFiles, "finished copies leave no unfinished archive files")
-	pool, err := replay.NewPool(catalog, replay.Limits{Blocks: 32})
+	pool, err := replay.NewPool(catalog, replay.Limits{OpenFiles: 32, Blocks: 32})
 	require.NoError(t, err)
 	defer pool.Close()
 	progress := make([]replay.Progress, len(selection.Files))

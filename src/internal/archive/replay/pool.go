@@ -8,7 +8,20 @@ import (
 	"github.com/pagrus7/kaferry/src/internal/archive/avro"
 )
 
-type Limits struct{ OpenFiles, Blocks int }
+type Limits struct {
+	OpenFiles, Blocks int
+	RawBytes          int64
+}
+
+// CacheLimits lets small blocks share the raw space of eight maximum-sized
+// blocks. An explicit block count replaces both automatic limits.
+func CacheLimits(openFiles int, blocks *int, frameBytes int64) Limits {
+	if blocks != nil {
+		return Limits{OpenFiles: openFiles, Blocks: *blocks}
+	}
+	return Limits{OpenFiles: openFiles, Blocks: 32, RawBytes: 8 * frameBytes}
+}
+
 type handleEntry struct {
 	handle  Handle
 	touched uint64
@@ -30,18 +43,13 @@ type Pool struct {
 	limits   Limits
 	handles  map[File]handleEntry
 	blocks   map[blockKey]*blockEntry
+	rawBytes int64
 	sequence uint64
 	failed   error
 	closed   bool
 }
 
 func NewPool(opener Opener, limits Limits) (*Pool, error) {
-	if limits.OpenFiles == 0 {
-		limits.OpenFiles = 32
-	}
-	if limits.Blocks == 0 {
-		limits.Blocks = 8
-	}
 	if limits.OpenFiles < 1 || limits.Blocks < 1 {
 		return nil, errors.New("replay file and block budgets must be positive")
 	}
@@ -104,9 +112,15 @@ func (p *Pool) readResult(file File, pos Position, result error) error {
 	return result
 }
 
-func (p *Pool) load(key blockKey) (*blockEntry, error) {
+func (p *Pool) remove(key blockKey) {
+	p.rawBytes -= p.blocks[key].block.RawBytes
 	delete(p.blocks, key)
-	if len(p.blocks) >= p.limits.Blocks {
+}
+
+// reserve makes space before allocating a decoded block. Explicit block
+// counts have no additional byte limit.
+func (p *Pool) reserve(size int64) {
+	for len(p.blocks) >= p.limits.Blocks || (len(p.blocks) > 0 && p.limits.RawBytes > 0 && p.rawBytes+size > p.limits.RawBytes) {
 		var oldest blockKey
 		var age = ^uint64(0)
 		for key, entry := range p.blocks {
@@ -114,17 +128,24 @@ func (p *Pool) load(key blockKey) (*blockEntry, error) {
 				oldest, age = key, entry.touched
 			}
 		}
-		delete(p.blocks, oldest)
+		p.remove(oldest)
+	}
+}
+
+func (p *Pool) load(key blockKey) (*blockEntry, error) {
+	if p.blocks[key] != nil {
+		p.remove(key)
 	}
 	handle, err := p.handle(key.file)
 	if err != nil {
 		return nil, err
 	}
-	block, err := handle.Block(key.position)
+	block, err := handle.ReadBlock(key.position, p.reserve)
 	if err != nil {
 		return nil, err
 	}
 	entry := &blockEntry{block: block, touched: p.sequence}
+	p.rawBytes += block.RawBytes
 	p.blocks[key] = entry
 	return entry, nil
 }
@@ -168,5 +189,6 @@ func (p *Pool) Close() error {
 		delete(p.handles, key)
 	}
 	clear(p.blocks)
+	p.rawBytes = 0
 	return err
 }

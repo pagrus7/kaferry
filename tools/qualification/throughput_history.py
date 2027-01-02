@@ -31,7 +31,8 @@ def history(paths, output):
         for name, row in sorted(matrix['cases'].items()):
             if name in OVERLAP:
                 env = report['environments']['load']
-                recipe = {key: row[key] for key in ('archive_format', 'archive_source_files', 'archive_replay_blocks', 'records')}
+                recipe = {key: row[key] for key in ('archive_format', 'archive_source_files', 'records')}
+                recipe['archive_replay_blocks'] = row.get('archive_replay_blocks', 'default')
             else:
                 recipe = row['scenario']
                 suite = 'bounded' if recipe['records'] else 'replicated' if recipe['source_leader_brokers'] else 'scaling'

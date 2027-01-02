@@ -36,12 +36,12 @@ func (m *measuredOpener) Open(f File) (Handle, error) {
 	m.peak = max(m.peak, m.active)
 	return &measuredHandle{Handle: h, owner: m}, nil
 }
-func (h *measuredHandle) Block(pos int64) (*avro.Block, error) {
+func (h *measuredHandle) ReadBlock(pos int64, reserve func(int64)) (*avro.Block, error) {
 	h.owner.blocks++
 	if h.owner.blockErr != nil {
 		return nil, h.owner.blockErr
 	}
-	return h.Handle.Block(pos)
+	return h.Handle.ReadBlock(pos, reserve)
 }
 func (h *measuredHandle) Close() error {
 	h.owner.active--
@@ -132,7 +132,7 @@ func TestRestartUsesPhysicalCursorsAndIgnoresNewFiles(t *testing.T) {
 	// A new group sees the additional completed file too.
 	q := query()
 	q.Group = "new-replay-group"
-	fresh := diskSession(t, root, checkpoints, q, Limits{})
+	fresh := diskSession(t, root, checkpoints, q, testLimits())
 	got := drain(t, fresh)
 	require.Len(t, got, 6)
 	require.EqualValues(t, 41, got[0].Offset)
@@ -148,7 +148,7 @@ func TestIncompleteRestartRejectsMissingResizedOrModifiedSelectedInput(t *testin
 			later := records(50)
 			later[0].Source.Partition = 1
 			writeFile(t, root, 2, later, 0)
-			s := diskSession(t, root, checkpoints, query(), Limits{})
+			s := diskSession(t, root, checkpoints, query(), testLimits())
 			item, err := s.Next()
 			require.NoError(t, err)
 			require.NoError(t, s.Checkpoint(item.Next))
@@ -167,7 +167,7 @@ func TestIncompleteRestartRejectsMissingResizedOrModifiedSelectedInput(t *testin
 			}
 			// When resuming, then even the already consumed file must still match its pinned contents.
 			catalog := NewCatalog(root, codec(t), NativeFiles{})
-			pool, err := NewPool(catalog, Limits{})
+			pool, err := NewPool(catalog, testLimits())
 			require.NoError(t, err)
 			defer pool.Close()
 			journal, err := NewJournal(checkpoints, query().Group, NativeGroupFiles{}, checkpoint.DurableWriter{})
@@ -188,7 +188,7 @@ func TestReplayWritesOnlyToExternalCheckpointDirectory(t *testing.T) {
 	require.NoError(t, os.Chmod(root, 0500))
 	t.Cleanup(func() { require.NoError(t, os.Chmod(root, 0700)) })
 	// When replaying and saving, then the input archive remains unchanged.
-	s := diskSession(t, root, checkpoints, query(), Limits{})
+	s := diskSession(t, root, checkpoints, query(), testLimits())
 	require.Equal(t, records(42, 43), drain(t, s))
 	after, err := NewCatalog(root, codec(t), NativeFiles{}).describe(f.name(), true, nil)
 	require.NoError(t, err)
@@ -270,7 +270,7 @@ func TestRestartSkipsConsumedFilesAndResumesAtNextBlock(t *testing.T) {
 	root, checkpoints := t.TempDir(), t.TempDir()
 	writeFile(t, root, 1, records(42), 0)
 	writeFile(t, root, 2, records(43, 44, 45, 46), 2)
-	s := diskSession(t, root, checkpoints, query(), Limits{})
+	s := diskSession(t, root, checkpoints, query(), testLimits())
 	for range 4 {
 		_, err := s.Next()
 		require.NoError(t, err)
@@ -278,7 +278,7 @@ func TestRestartSkipsConsumedFilesAndResumesAtNextBlock(t *testing.T) {
 	require.NoError(t, s.Checkpoint(3))
 	require.NoError(t, s.Close())
 	// When restarting, then only the second block is returned and the group completes.
-	resumed := diskSession(t, root, checkpoints, query(), Limits{})
+	resumed := diskSession(t, root, checkpoints, query(), testLimits())
 	require.Equal(t, records(45, 46), drain(t, resumed))
 	require.True(t, resumed.saved.Complete)
 }
@@ -309,7 +309,7 @@ func TestMalformedCompletedInputFailsBeforeOutputOrProgress(t *testing.T) {
 			store := &memoryCheckpoints{}
 			catalog := NewCatalog(root, codec(t), NativeFiles{})
 			meter := &measuredOpener{Opener: catalog}
-			pool, err := NewPool(meter, Limits{})
+			pool, err := NewPool(meter, testLimits())
 			require.NoError(t, err)
 			defer pool.Close()
 			// When selecting or reading, then malformed input cannot produce records or advance progress.
@@ -362,4 +362,88 @@ func TestCatalogRejectsDuplicateFileIDsAcrossWriters(t *testing.T) {
 	// When selecting inputs, then reject the alias before a replay session can pin it.
 	_, err := NewCatalog(root, codec(t), NativeFiles{}).Select(nil)
 	require.ErrorContains(t, err, "duplicate archive file ID")
+}
+
+//kaferry:guarantee replay
+func TestReplayEvictsByRawSizeAndRecency(t *testing.T) {
+	// Given room for two highly compressible blocks but not three.
+	root := t.TempDir()
+	values := records(42, 43)
+	values[0].Value = make([]byte, 4096)
+	a := writeFile(t, root, 1, values, 0)
+	b := writeFile(t, root, 2, values, 0)
+	c := writeFile(t, root, 3, values, 0)
+	meter := &measuredOpener{Opener: NewCatalog(root, codec(t), NativeFiles{})}
+	pool, err := NewPool(meter, Limits{OpenFiles: 1, Blocks: 32, RawBytes: 9 << 10})
+	require.NoError(t, err)
+	defer pool.Close()
+	read := func(file File, pos Position) Position {
+		t.Helper()
+		item, next, err := pool.Read(file, pos)
+		require.NoError(t, err)
+		require.Equal(t, values[pos.Record], item)
+		return next
+	}
+	// When reading C after revisiting A, then only B needs a reload.
+	next := read(a, initial(a))
+	read(b, initial(b))
+	read(a, next)
+	read(c, initial(c))
+	read(a, next)
+	require.Equal(t, 3, meter.blocks)
+	read(b, initial(b))
+	require.Equal(t, 4, meter.blocks)
+	// When rewinding A, then replacing its decoder still leaves room for B.
+	read(a, initial(a))
+	read(b, initial(b))
+	require.Equal(t, 5, meter.blocks)
+	require.Equal(t, 1, meter.peak)
+}
+
+//kaferry:guarantee replay
+func TestReplayCacheLimitsAtCapacity(t *testing.T) {
+	const frame = 64 << 10
+	for _, tc := range []struct {
+		name                  string
+		blocks                *int
+		size, files, retained int
+	}{
+		{"small automatic", nil, 128, 33, 32},
+		{"small explicit", new(8), 128, 9, 8},
+		{"large automatic", nil, 63 << 10, 9, 8},
+		{"large explicit", new(32), 63 << 10, 9, 9},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given one block per file and a single open handle.
+			root := t.TempDir()
+			c, err := avro.New(frame)
+			require.NoError(t, err)
+			meter := &measuredOpener{Opener: NewCatalog(root, c, NativeFiles{})}
+			pool, err := NewPool(meter, CacheLimits(1, tc.blocks, frame))
+			require.NoError(t, err)
+			defer pool.Close()
+			values := records(42)
+			values[0].Value = make([]byte, tc.size)
+			read := func(f File) {
+				t.Helper()
+				r, _, err := pool.Read(f, initial(f))
+				require.NoError(t, err)
+				require.Equal(t, values[0], r)
+			}
+			// When opening each file in order and revisiting the newest files first.
+			files := make([]File, tc.files)
+			for i := range files {
+				files[i] = writeWithCodec(t, root, i+1, values, 0, c)
+				read(files[i])
+			}
+			for i := len(files) - 1; i >= 1; i-- {
+				read(files[i])
+			}
+			// Then only the oldest file can need a reload.
+			require.Equal(t, tc.files, meter.blocks)
+			read(files[0])
+			require.Equal(t, tc.files+(tc.files-tc.retained), meter.blocks)
+			require.Equal(t, 1, meter.peak)
+		})
+	}
 }

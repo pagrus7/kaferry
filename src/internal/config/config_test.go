@@ -239,3 +239,19 @@ func TestWorkerCapsMustEachBePositive(t *testing.T) {
 		}
 	}
 }
+
+func TestReplayCacheOmissionAndExplicitBudget(t *testing.T) {
+	// Given a worker with or without a replay block limit.
+	load := func(settings string) (Config, error) {
+		return NewLoader(&readerMock{data: []byte("[worker]\n" + settings)}, t.TempDir()).Load("worker.toml")
+	}
+	// When loading either configuration, then explicit limits remain distinguishable.
+	automatic, err := load("")
+	require.NoError(t, err)
+	require.Nil(t, automatic.Worker.ArchiveReplayBlocks)
+	explicit, err := load("archive_replay_blocks=8")
+	require.NoError(t, err)
+	require.Equal(t, new(8), explicit.Worker.ArchiveReplayBlocks)
+	_, err = load("archive_replay_blocks=0")
+	require.Error(t, err)
+}

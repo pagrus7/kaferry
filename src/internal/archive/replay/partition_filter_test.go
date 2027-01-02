@@ -71,7 +71,7 @@ func TestPartitionReplayPinsOnlyMatchingFilesAndKeepsThatSnapshotOnResume(t *tes
 	q := query()
 	q.Partitions = &plan.PartitionFilter{Exclude: true, IDs: []int32{5}}
 	q.PartitionCount = 1
-	s := diskSession(t, root, checkpoints, q, Limits{})
+	s := diskSession(t, root, checkpoints, q, testLimits())
 	require.Len(t, s.saved.Files, 1)
 	require.Equal(t, selected, s.saved.Files[0].File)
 	_, err := s.Next()
@@ -83,7 +83,7 @@ func TestPartitionReplayPinsOnlyMatchingFilesAndKeepsThatSnapshotOnResume(t *tes
 	extra := records(3)
 	extra[0].Source.Partition = 1
 	writeFile(t, root, 3, extra, 0)
-	resumed := diskSession(t, root, checkpoints, q, Limits{})
+	resumed := diskSession(t, root, checkpoints, q, testLimits())
 	require.Equal(t, want[1:], drain(t, resumed))
 	require.True(t, resumed.saved.Complete)
 	require.EqualValues(t, 3, resumed.saved.Position)
@@ -91,7 +91,7 @@ func TestPartitionReplayPinsOnlyMatchingFilesAndKeepsThatSnapshotOnResume(t *tes
 	// A new group selects the expanded snapshot, once its listed exclusion is present again.
 	writeFile(t, root, 2, other, 0)
 	q.Group, q.PartitionCount = "fresh", 0
-	fresh := diskSession(t, root, checkpoints, q, Limits{})
+	fresh := diskSession(t, root, checkpoints, q, testLimits())
 	require.Equal(t, append(want, extra...), drain(t, fresh))
 }
 
@@ -120,7 +120,7 @@ func TestExcludingEveryArchivePartitionCompletesAnEmptyFixedSelection(t *testing
 	writeFile(t, root, 1, records(0), 0)
 	q := query()
 	q.Partitions = &plan.PartitionFilter{Exclude: true, IDs: []int32{0}}
-	s := diskSession(t, root, checkpoints, q, Limits{})
+	s := diskSession(t, root, checkpoints, q, testLimits())
 	// When replaying, then EOF is a fixed empty snapshot and remains complete after additions.
 	require.Empty(t, drain(t, s))
 	require.True(t, s.saved.Complete)
@@ -129,6 +129,6 @@ func TestExcludingEveryArchivePartitionCompletesAnEmptyFixedSelection(t *testing
 	extra := records(1)
 	extra[0].Source.Partition = 1
 	writeFile(t, root, 2, extra, 0)
-	resumed := diskSession(t, root, checkpoints, q, Limits{})
+	resumed := diskSession(t, root, checkpoints, q, testLimits())
 	require.Empty(t, drain(t, resumed))
 }
