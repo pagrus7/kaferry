@@ -132,7 +132,8 @@ func archiveRecords(t *testing.T, path string) []core.Record {
 	return records
 }
 
-func verifyArchive(t *testing.T, path string, count int, original *core.Provenance) {
+func verifyArchive(t *testing.T, path string, count int, original *core.Provenance) int64 {
+	var logical int64
 	t.Helper()
 	seen := make([]bool, count)
 	verified := 0
@@ -144,6 +145,10 @@ func verifyArchive(t *testing.T, path string, count int, original *core.Provenan
 		require.False(t, seen[id], "duplicate output %d", id)
 		seen[id] = true
 		verified++
+		logical += int64(len(record.Key) + len(record.Value))
+		for _, h := range record.Headers {
+			logical += int64(len(h.Name) + len(h.Value))
+		}
 		expected := archiveLoadRecord(id)
 		if original != nil {
 			expected.Source.Cluster, expected.Source.TopicID, expected.Source.Topic = original.Cluster, original.TopicID, original.Topic
@@ -151,6 +156,7 @@ func verifyArchive(t *testing.T, path string, count int, original *core.Provenan
 		require.Equal(t, expected, record, "logical record %d retains bytes, timestamp, headers and source identity", id)
 	})
 	require.Equal(t, count, verified, "all logical records survive archive copy")
+	return logical
 }
 
 func archiveQuery(path string) string { return fmt.Sprintf("ARCHIVE '%s'", filepath.ToSlash(path)) }

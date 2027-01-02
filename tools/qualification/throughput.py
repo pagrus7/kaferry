@@ -37,6 +37,10 @@ for side in ('source', 'destination'):
         REPLICATED[f'{side}-delay-{delay}'] = replicated(leaders=3, **{side+'_ms': delay})
 OVERLAP = {f'overlap-{blocks}': f'TestLoadArchiveOverlap/cache-{blocks}' for blocks in (8, 32)}
 OVERLAP['overlap-default'] = 'TestLoadArchiveOverlap/default'
+ARCHIVE = OVERLAP | {'capture': 'TestLoadArchiveCopy/capture'}
+CAPTURE_PROFILE = dict(name='cyclic-v1', source_compression='none', value_bytes_min_max=[1024, 5119],
+                       value_entropy='repeated-byte', key_count=257, null_key_every=7, zipf_s_v=[0, 0], seed=42,
+                       header_count=3)
 OVERLAP_PROFILE = dict(name='overlap-v1', source_compression='not applicable', value_bytes_min_max=[3, 6],
                        value_entropy='file:offset', key_count=0, null_key_every=1, zipf_s_v=[0, 0], seed=0,
                        header_count=0)
@@ -121,7 +125,14 @@ def validate(case, item, digest):
             type(n) is not int or n <= 0 or not math.isfinite(seconds) or seconds <= 0 or
             not math.isclose(n/seconds, item['records_per_second'])):
         raise ValueError(f'{case}: invalid measurement or executable')
-    if case in OVERLAP:
+    if case == 'capture':
+        if (item['test'] != ARCHIVE[case] or item['source_partitions'] != 4 or item['archive_format'] != 'avro' or
+                item['archive_payload'] != 'compressible' or item['workload'] != CAPTURE_PROFILE):
+            raise ValueError('incorrect capture workload')
+        count = 16000
+        # Cyclic values, nullable keys, and three headers.
+        size = sum(1024 + i % 4096 + (len(f'key-{i%257}') if i % 7 else 0) + 13 for i in range(count))
+    elif case in OVERLAP:
         expected_blocks = None if case == 'overlap-default' else int(case.split('-')[1])
         if (item['test'] != OVERLAP[case] or item['archive_source_files'] != 16 or
                 item.get('archive_replay_blocks') != expected_blocks or item['archive_format'] != 'avro' or
@@ -142,7 +153,7 @@ def validate(case, item, digest):
         count = recipe['records'] or window(item, recipe)
         # Seven key bytes and sets of three headers (trace + two value bytes, dup, dup).
         size = count * (recipe['value_bytes'] + 7 + 13*sets)
-    bounded = case in OVERLAP or RECIPES[case]['records']
+    bounded = case in ARCHIVE or RECIPES[case]['records']
     method = 'sql_release_to_exit' if bounded else 'destination_offsets_with_backlog'
     if (item['measurement_method'] != method or n != count or item['logical_bytes'] != size or
             item['verified_records'] < n or bounded and item['verified_records'] != n or

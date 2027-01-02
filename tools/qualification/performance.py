@@ -119,6 +119,8 @@ def measure(harness, binary, case, directory, counts, digest):
     os.environ.update(KAFERRY_TEST_BINARY=str(binary),
                       KAFERRY_EXPECT_BINARY_SHA256=digest,
                       KAFERRY_LOAD_KAFKA_RECORDS=str(counts['kafka']), KAFERRY_LOAD_FILE_RECORDS=str(counts['file']))
+    if case == 'capture':
+        os.environ.update(KAFERRY_ARCHIVE_PAYLOAD='compressible', KAFERRY_LOAD_ARCHIVE_RECORDS='16000')
     if case in ARCHIVE_CASES:
         os.environ["KAFERRY_LOAD_ARCHIVE_RECORDS"] = str(counts[case])
     os.environ.pop("KAFERRY_THROUGHPUT_CASE", None)
@@ -126,7 +128,7 @@ def measure(harness, binary, case, directory, counts, digest):
         os.environ["KAFERRY_THROUGHPUT_CASE"] = json.dumps(matrix.RECIPES[case])
         test = 'TestThroughput'
     else:
-        test = matrix.OVERLAP.get(case) or ARCHIVE_CASES.get(case) or CASES[case]
+        test = matrix.ARCHIVE.get(case) or ARCHIVE_CASES.get(case) or CASES[case]
     selector = '/'.join('^' + re.escape(part) + '$' for part in test.split('/'))
     record_environment('copy', directory)
     command = [str(harness), '-test.v', '-test.run', selector, '-test.timeout=10m']
@@ -143,7 +145,7 @@ def measure(harness, binary, case, directory, counts, digest):
     result = json.loads(metrics[0].read_text())
     if result.get('binary_sha256') != digest:
         raise ValueError(f'{case}: tested binary does not match the pinned digest')
-    if case in matrix.RECIPES or case in matrix.OVERLAP:
+    if case in matrix.RECIPES or case in matrix.ARCHIVE:
         return matrix.validate(case, result, digest)
     if result['test'] != test or not result['passed'] or result['skipped'] or result['records'] != counts[case] or result['records_per_second'] <= 0:
         raise ValueError(f'{case} workload has no valid measurement; see {directory}')
@@ -278,7 +280,7 @@ if __name__ == '__main__':
     measure_parser.add_argument('--pairs', type=int, choices=range(2, 11, 2), default=6)
     selection = measure_parser.add_mutually_exclusive_group()
     selection.add_argument('--archives', action='store_true')
-    selection.add_argument('--select', choices=[*matrix.SELECTIONS, *matrix.RECIPES, *matrix.OVERLAP])
+    selection.add_argument('--select', choices=[*matrix.SELECTIONS, *matrix.RECIPES, *matrix.ARCHIVE])
     measure_parser.add_argument('--base-binary', type=Path)
     measure_parser.add_argument('--calibration', type=Path, action='append', default=[])
     sub.add_parser('qualify').add_argument('suite', choices=matrix.SUITES)

@@ -100,7 +100,7 @@ def release_throughput(evidence, measurements, commit, digest):
         environments[suite] = env
         for case in expected:
             cases[case] = throughput.validate(case, report['cases'][case], digest)
-    for case, test in throughput.OVERLAP.items():
+    for case, test in throughput.ARCHIVE.items():
         item, = (row for row in measurements if row['suite'] == 'load' and row['test'] == test)
         cases[case] = throughput.validate(case, item, digest)
     for case in throughput.SCALING:
