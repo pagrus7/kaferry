@@ -148,7 +148,12 @@ func (r *Runner) step(ctx context.Context) (bool, error) {
 	if err := r.pause(); err != nil {
 		return false, err
 	}
-	event, err := r.source.Poll(ctx, 20*time.Millisecond)
+	// While intake is blocked, deliveries can release capacity before the next source event.
+	timeout := 20 * time.Millisecond
+	if r.flow.deferred != nil || r.pending != nil {
+		timeout = 2 * time.Millisecond
+	}
+	event, err := r.source.Poll(ctx, timeout)
 	if ctx.Err() != nil && (err == nil || errors.Is(err, ctx.Err())) {
 		return false, nil // A signal during Poll must not submit its input.
 	}
