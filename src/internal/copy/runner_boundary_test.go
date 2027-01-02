@@ -381,3 +381,23 @@ func TestRunnerRechecksDeliveryWhileNextRecordWaits(t *testing.T) {
 	require.NoError(t, r.advance(t.Context()))
 	require.Len(t, sink.writes, 2)
 }
+
+//kaferry:guarantee delivery
+func TestRunnerRetriesBusySubmissionBeforeOrdinaryPollExpires(t *testing.T) {
+	// Given a record waiting for the destination queue below the worker caps.
+	r, source, sink, store, clock := fixture(t)
+	require.NoError(t, r.Assign(source.assignments))
+	sink.submit = func(Record, Token) error { return ErrBusy }
+	require.NoError(t, r.input(t.Context(), incoming(0, 0, 30)))
+	start := clock.Now()
+	// When the queue becomes available during a paused poll.
+	clock.tick = func() { sink.submit = nil }
+	_, err := r.step(t.Context())
+	require.NoError(t, err)
+	// Then the worker retries promptly without saving unconfirmed work.
+	require.Less(t, clock.Now().Sub(start), 20*time.Millisecond)
+	require.True(t, source.paused[0])
+	require.NoError(t, r.advance(t.Context()))
+	require.Len(t, sink.writes, 1)
+	require.Empty(t, store.saves)
+}

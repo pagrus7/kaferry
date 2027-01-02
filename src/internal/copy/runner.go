@@ -148,7 +148,8 @@ func (r *Runner) step(ctx context.Context) (bool, error) {
 	if err := r.pause(); err != nil {
 		return false, err
 	}
-	// While intake is blocked, deliveries can release capacity before the next source event.
+	// A held record can become eligible as soon as a delivery arrives.
+	// Check sooner while it waits for admission or submission.
 	timeout := 20 * time.Millisecond
 	if r.flow.deferred != nil || r.pending != nil {
 		timeout = 2 * time.Millisecond
