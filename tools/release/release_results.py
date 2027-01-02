@@ -218,7 +218,7 @@ def markdown(report):
     rows += ['', '## Environments', '']
     environments = dict(report['environments'])
     if 'throughput' in report:
-        rows += ['The archive overlap cases ran in the load environment.', '']
+        rows += ['The archive capture and overlap cases ran in the load environment.', '']
         environments.update(report['throughput']['environments'])
     for suite, env in environments.items():
         rows.append(f'- {suite} ran on {env["platform"]} ({env.get("cpu_model") or "CPU unknown"}) '

@@ -16,7 +16,7 @@ import subprocess
 import tarfile
 import tempfile
 
-from tools.ci.ci import record_environment
+from tools.ci.ci import record_environment, temporary_storage
 from tools.ci.history import image_ids
 from tools.qualification import run_io, throughput as matrix
 
@@ -78,6 +78,8 @@ def check_calibration(report, cases, previous):
             raise ValueError(f'incompatible calibration: {key}')
     if previous['binaries'][previous['base']]['sha256'] != report['binaries'][report['base']]['sha256']:
         raise ValueError('incompatible calibration: baseline executable')
+    if 'archive_storage' in report and previous.get('archive_storage') != report['archive_storage']:
+        raise ValueError('incompatible calibration: archive storage')
     images = image_ids(report['broker_images'])
     if not images or image_ids(previous['broker_images']) != images:
         raise ValueError('incompatible calibration: broker images')
@@ -205,6 +207,8 @@ def execute(base, head, pairs, counts, archives=False, archive_payload="random",
               'recorded_at': datetime.now(timezone.utc).isoformat(), 'platform': platform.platform(),
               'measurements': measurements.name,
               'archive_payload': archive_payload if archives else None, 'workloads': {}}
+    if archives or set(cases).intersection(matrix.ARCHIVE):
+        report['archive_storage'] = temporary_storage()
     try:
         report['broker_images'] = command('docker', 'compose', '-f', 'src/tests/compose.yaml', '-p', 'kaferry-compat', '--profile', 'cross-cluster', 'images', '--format', 'json')
         report['harness_commit'] = command('git', 'rev-parse', 'HEAD')
