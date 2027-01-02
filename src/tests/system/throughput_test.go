@@ -20,6 +20,7 @@ import (
 )
 
 type throughputCase struct {
+	FeedBatch     int `json:"feed_batch_records"`
 	HeaderSets    int `json:"header_sets"`
 	Source        int `json:"source_partitions"`
 	Destination   int `json:"destination_partitions"`

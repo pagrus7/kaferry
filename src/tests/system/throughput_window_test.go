@@ -39,6 +39,11 @@ func (c *throughputCopy) sustain(ctx context.Context, t *testing.T, p *kgo.Clien
 	owners := c.owners(ctx, t)
 	r.ReadySeconds = time.Since(start).Seconds()
 	// Limit the excess input to bound drain time on slow routes.
+	// Group more sends between flushes when a fast worker group needs a sustained lead.
+	batchSize := c.FeedBatch
+	if batchSize <= 0 {
+		batchSize = 65536
+	}
 	feed, stop := context.WithCancel(ctx)
 	defer stop()
 	target := make(chan int, 1)
@@ -56,7 +61,7 @@ func (c *throughputCopy) sustain(ctx context.Context, t *testing.T, p *kgo.Clien
 				return
 			case n := <-target:
 				for count < n && feed.Err() == nil {
-					batch := min(65536, n-count)
+					batch := min(batchSize, n-count)
 					if err := c.publish(ctx, p, count, batch); err != nil {
 						done <- result{count, err}
 						return
