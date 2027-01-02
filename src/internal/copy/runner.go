@@ -148,8 +148,7 @@ func (r *Runner) step(ctx context.Context) (bool, error) {
 	if err := r.pause(); err != nil {
 		return false, err
 	}
-	// A held record can become eligible as soon as a delivery arrives.
-	// Check sooner while it waits for admission or submission.
+	// Check deliveries sooner while a record waits for queue space or a successful save.
 	timeout := 20 * time.Millisecond
 	if r.flow.deferred != nil || r.pending != nil {
 		timeout = 2 * time.Millisecond
