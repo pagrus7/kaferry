@@ -103,7 +103,11 @@ func TestLoadArchiveCopy(t *testing.T) {
 					require.EqualValues(t, *expected.TimestampMS, record.Timestamp.UnixMilli())
 				}
 			} else {
-				verifyArchive(t, output, count, original)
+				report.LogicalBytes = verifyArchive(t, output, count, original)
+				report.VerifiedRecords = count
+				if direction == "capture" {
+					report.SourcePartitions = 4
+				}
 			}
 			t.Logf("format=avro direction=%s records=%d elapsed=%s records/s=%.0f cpu=%s peak_RSS_MiB=%.1f", direction, count, time.Duration(report.ElapsedSeconds*float64(time.Second)), report.RecordsPerSecond, time.Duration(report.ChildCPUSeconds*float64(time.Second)), float64(report.SampledPeakRSSBytes)/(1<<20))
 		})

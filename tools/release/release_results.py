@@ -100,7 +100,7 @@ def release_throughput(evidence, measurements, commit, digest):
         environments[suite] = env
         for case in expected:
             cases[case] = throughput.validate(case, report['cases'][case], digest)
-    for case, test in throughput.OVERLAP.items():
+    for case, test in throughput.ARCHIVE.items():
         item, = (row for row in measurements if row['suite'] == 'load' and row['test'] == test)
         cases[case] = throughput.validate(case, item, digest)
     for case in throughput.SCALING:
@@ -218,7 +218,7 @@ def markdown(report):
     rows += ['', '## Environments', '']
     environments = dict(report['environments'])
     if 'throughput' in report:
-        rows += ['The archive overlap cases ran in the load environment.', '']
+        rows += ['The archive capture and overlap cases ran in the load environment.', '']
         environments.update(report['throughput']['environments'])
     for suite, env in environments.items():
         rows.append(f'- {suite} ran on {env["platform"]} ({env.get("cpu_model") or "CPU unknown"}) '

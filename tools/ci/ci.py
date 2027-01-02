@@ -60,6 +60,24 @@ def cpu_model():
     return ""
 
 
+def temporary_storage():
+    # Go tests use GOTMPDIR before the system temporary directory.
+    environment = {}
+    temp = os.environ.get("GOTMPDIR") or os.environ.get("TMPDIR") or "/tmp"
+    environment["filesystem_block_bytes"] = os.statvfs(temp).f_frsize
+    if platform.system() == "Linux":
+        environment["temp_filesystem"] = capture(["stat", "-f", "-c", "%T", temp])
+    elif platform.system() == "Darwin":
+        device = capture(["df", "-P", temp]).splitlines()
+        if len(device) == 2:
+            source = device[1].split()[0]
+            for line in capture(["mount"]).splitlines():
+                if line.startswith(source + " on "):
+                    environment["temp_filesystem"] = line.rsplit(" (", 1)[-1].split(",")[0]
+                    break
+    return environment
+
+
 def record_environment(label, directory):
     directory.mkdir(parents=True, exist_ok=True)
     os.environ["KAFERRY_REPORT_DIR"] = str(directory.resolve())
@@ -80,6 +98,7 @@ def record_environment(label, directory):
         "broker_images": capture(["docker", "compose", "-f", "src/tests/compose.yaml", "-p", "kaferry-compat", "--profile", "cross-cluster", "images", "--format", "json"]),
         "soak_duration": os.environ.get("KAFERRY_SOAK_DURATION"),
     }
+    environment.update(temporary_storage())
     for key in ("cpu.max", "memory.max"):
         path = Path("/sys/fs/cgroup") / key
         if path.is_file() and os.access(path, os.R_OK):
