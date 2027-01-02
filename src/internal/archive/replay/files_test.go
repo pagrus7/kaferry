@@ -401,32 +401,48 @@ func TestReplayEvictsByRawSizeAndRecency(t *testing.T) {
 }
 
 //kaferry:guarantee replay
-func TestReplayCacheHonorsExplicitEightBlockLimit(t *testing.T) {
-	// Given nine small files sharing a single open handle.
-	root := t.TempDir()
-	var files []File
-	for id := range 9 {
-		files = append(files, writeFile(t, root, id+1, records(42, 43), 0))
-	}
+func TestReplayCacheLimitsAtCapacity(t *testing.T) {
+	const frame = 64 << 10
 	for _, tc := range []struct {
-		name   string
-		blocks *int
-		loads  int
-	}{{"automatic", nil, 9}, {"explicit", new(8), 18}} {
+		name                  string
+		blocks                *int
+		size, files, retained int
+	}{
+		{"small automatic", nil, 128, 33, 32},
+		{"small explicit", new(8), 128, 9, 8},
+		{"large automatic", nil, 63 << 10, 9, 8},
+		{"large explicit", new(32), 63 << 10, 9, 9},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			meter := &measuredOpener{Opener: NewCatalog(root, codec(t), NativeFiles{})}
-			pool, err := NewPool(meter, CacheLimits(1, tc.blocks, 8<<20))
+			// Given one block per file and a single open handle.
+			root := t.TempDir()
+			c, err := avro.New(frame)
+			require.NoError(t, err)
+			meter := &measuredOpener{Opener: NewCatalog(root, c, NativeFiles{})}
+			pool, err := NewPool(meter, CacheLimits(1, tc.blocks, frame))
 			require.NoError(t, err)
 			defer pool.Close()
-			// When revisiting the files in order, only the smaller cache must reload them.
-			for range 2 {
-				for _, f := range files {
-					r, _, err := pool.Read(f, initial(f))
-					require.NoError(t, err)
-					require.Equal(t, record(42), r)
-				}
+			values := records(42)
+			values[0].Value = make([]byte, tc.size)
+			read := func(f File) {
+				t.Helper()
+				r, _, err := pool.Read(f, initial(f))
+				require.NoError(t, err)
+				require.Equal(t, values[0], r)
 			}
-			require.Equal(t, tc.loads, meter.blocks)
+			// When opening each file in order and revisiting the newest files first.
+			files := make([]File, tc.files)
+			for i := range files {
+				files[i] = writeWithCodec(t, root, i+1, values, 0, c)
+				read(files[i])
+			}
+			for i := len(files) - 1; i >= 1; i-- {
+				read(files[i])
+			}
+			// Then only the oldest file can need a reload.
+			require.Equal(t, tc.files, meter.blocks)
+			read(files[0])
+			require.Equal(t, tc.files+(tc.files-tc.retained), meter.blocks)
 			require.Equal(t, 1, meter.peak)
 		})
 	}

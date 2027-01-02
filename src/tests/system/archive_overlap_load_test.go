@@ -54,15 +54,15 @@ func TestLoadArchiveOverlap(t *testing.T) {
 			report.ArchiveSourceFiles = 16
 			report.ArchiveReplayBlocks = blocks
 			// Then every duplicate source offset survives, with its distinct original value.
-			seen := make(map[string]bool, 16000)
 			scanArchive(t, out, func(record core.Record) {
-				value := string(record.Value)
-				require.False(t, seen[value])
-				seen[value] = true
+				file, offset := report.VerifiedRecords%16, report.VerifiedRecords/16
+				require.NotNil(t, record.Source)
+				require.Equal(t, int64(offset), record.Source.Offset)
+				require.Equal(t, fmt.Sprintf("%d:%d", file, offset), string(record.Value))
+				report.VerifiedRecords++
 				report.LogicalBytes += int64(len(record.Value))
 			})
-			require.Len(t, seen, 16000)
-			report.VerifiedRecords = len(seen)
+			require.Equal(t, 16000, report.VerifiedRecords)
 			t.Logf("%s records/s=%.0f elapsed=%.3fs cpu=%.3fs RSS=%.1fMiB", name, report.RecordsPerSecond, report.ElapsedSeconds, report.ChildCPUSeconds, float64(report.SampledPeakRSSBytes)/(1<<20))
 		})
 	}
