@@ -30,7 +30,7 @@ BOUNDED['producer-headers'] = dict(kafka(size=128), header_sets=8)
 SCALING = {f'workers-{n}': kafka(size=128, records=0, workers=n) for n in (1, 2, 4, 8)}
 for workers in (4, 8):
     SCALING[f'workers-{workers}'].update(version=2, seed_per_worker=4000000)
-SCALING['workers-8'].update(version=3, feed_batch_records=524288)
+SCALING['workers-8'].update(version=3, feed_batch_records=524288, feeders=2)
 REPLICATED = {f'leaders-{n}': replicated(leaders=n) for n in (1, 3)}
 for side in ('source', 'destination'):
     for delay in (5, 25):

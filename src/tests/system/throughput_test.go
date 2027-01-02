@@ -20,6 +20,7 @@ import (
 )
 
 type throughputCase struct {
+	Feeders       int `json:"feeders"`
 	FeedBatch     int `json:"feed_batch_records"`
 	HeaderSets    int `json:"header_sets"`
 	Source        int `json:"source_partitions"`
@@ -80,7 +81,7 @@ func TestThroughput(t *testing.T) {
 	p := producer(t, kgo.MaxBufferedBytes(32<<20))
 	// When the selected binary copies either a finite input or a sustained backlog.
 	if c.Count > 0 {
-		require.NoError(t, c.publish(ctx, p, 0, c.Count))
+		require.NoError(t, c.publish(ctx, p, 0, c.Count, 1))
 		process := launchCLI(ctx, t, testBinary(t), "run", "-f", "-", "-c", config)
 		measureCLI(t, r, process, c.sql)
 		require.Equal(t, c.Count, r.Records)
@@ -169,7 +170,7 @@ func (c *throughputCopy) record(id int) *kgo.Record {
 	return &kgo.Record{Topic: c.src, Partition: int32(id % c.Source), Timestamp: c.stamp, Key: c.keys[id%len(c.keys)], Value: value, Headers: c.headers}
 }
 
-func (c *throughputCopy) publish(ctx context.Context, p *kgo.Client, start, count int) error {
+func (c *throughputCopy) publish(ctx context.Context, p *kgo.Client, start, end, stride int) error {
 	errors := make(chan error, 1)
 	ack := func(_ *kgo.Record, err error) {
 		if err != nil {
@@ -179,11 +180,11 @@ func (c *throughputCopy) publish(ctx context.Context, p *kgo.Client, start, coun
 			}
 		}
 	}
-	for i := range count {
+	for i := start; i < end; i += stride {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		p.Produce(ctx, c.record(start+i), ack)
+		p.Produce(ctx, c.record(i), ack)
 	}
 	if err := p.Flush(ctx); err != nil {
 		return err
@@ -264,7 +265,7 @@ func TestFranzReference(t *testing.T) {
 	c := throughputCase{Source: 16, Destination: 16, Workers: 1, Bytes: 1024, Count: 160000}.prepare(t, r)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	require.NoError(t, c.publish(ctx, producer(t), 0, c.Count))
+	require.NoError(t, c.publish(ctx, producer(t), 0, c.Count, 1))
 	// When consuming read-committed batches and saving only after output is acknowledged.
 	start := time.Now()
 	input := fixtureClient(t, broker(t), kgo.ConsumerGroup(c.group), kgo.ConsumeTopics(c.src),
