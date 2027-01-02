@@ -61,9 +61,9 @@ def cpu_model():
 
 
 def temporary_storage():
-    # Go creates the archive fixtures under os.TempDir on Linux and macOS.
+    # Go tests use GOTMPDIR before the system temporary directory.
     environment = {}
-    temp = os.environ.get("TMPDIR") or "/tmp"
+    temp = os.environ.get("GOTMPDIR") or os.environ.get("TMPDIR") or "/tmp"
     environment["filesystem_block_bytes"] = os.statvfs(temp).f_frsize
     if platform.system() == "Linux":
         environment["temp_filesystem"] = capture(["stat", "-f", "-c", "%T", temp])
