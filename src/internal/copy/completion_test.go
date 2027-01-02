@@ -25,3 +25,21 @@ func TestFixedEndWaitsForAcknowledgementAcrossGap(t *testing.T) {
 	require.True(t, r.readyToExit())
 	require.Equal(t, [][]Cursor{{{Position: 3, End: new(int64(3)), Stop: &Stop{Reason: "tip", At: 3}}}}, store.saves)
 }
+
+//kaferry:guarantee completion.offset-end
+func TestKafkaEOFAloneReachesFixedEnd(t *testing.T) {
+	// Given an active partition with a fixed end and room for more work.
+	r, source, _, store, _ := fixture(t)
+	r.plan.Source.Kind = "TOPIC"
+	require.NoError(t, r.Assign([]Assignment{{Cursor: Cursor{End: new(int64(3))}}}))
+	source.events = []Event{{EOF: &Cursor{Position: 3}}}
+	// When the only evidence of the end is an EOF across a gap.
+	done, err := r.step(t.Context())
+	require.NoError(t, err)
+	require.False(t, done)
+	// Then the next step saves the stop and exits without another event.
+	done, err = r.step(t.Context())
+	require.NoError(t, err)
+	require.True(t, done)
+	require.Equal(t, [][]Cursor{{{Position: 3, End: new(int64(3)), Stop: &Stop{Reason: StopTip, At: 3}}}}, store.saves)
+}
