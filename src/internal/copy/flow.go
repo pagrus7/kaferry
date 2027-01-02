@@ -101,17 +101,24 @@ func (r *Runner) pause() error {
 		if atLimit {
 			r.flow.steady = false
 		}
-		if p.stop != nil && !p.stopSent {
-			if err := r.source.StopPartition(id); err != nil {
-				return err
-			}
-			p.stopSent, p.paused = true, true
-		} else if paused != p.paused {
-			if err := r.source.Pause(id, paused); err != nil {
-				return err
-			}
-			p.paused = paused
+		if err := r.applyPause(id, p, paused); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+func (r *Runner) applyPause(id int32, p *partition, paused bool) error {
+	if p.stop != nil && !p.stopSent {
+		if err := r.source.StopPartition(id); err != nil {
+			return err
+		}
+		p.stopSent, p.paused = true, true
+	} else if paused != p.paused {
+		if err := r.source.Pause(id, paused); err != nil {
+			return err
+		}
+		p.paused = paused
 	}
 	return nil
 }

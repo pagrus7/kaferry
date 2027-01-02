@@ -20,13 +20,14 @@ import (
 )
 
 type throughputCase struct {
-	Source      int `json:"source_partitions"`
-	Destination int `json:"destination_partitions"`
-	Workers     int `json:"workers"`
-	Bytes       int `json:"value_bytes"`
-	Count       int `json:"records"`
-	Leaders     int `json:"source_leader_brokers"`
-	Worker      struct {
+	Source        int `json:"source_partitions"`
+	Destination   int `json:"destination_partitions"`
+	Workers       int `json:"workers"`
+	SeedPerWorker int `json:"seed_per_worker"`
+	Bytes         int `json:"value_bytes"`
+	Count         int `json:"records"`
+	Leaders       int `json:"source_leader_brokers"`
+	Worker        struct {
 		Records     int   `json:"record_cap"`
 		Bytes       int64 `json:"byte_cap"`
 		PartRecords int   `json:"partition_record_cap"`

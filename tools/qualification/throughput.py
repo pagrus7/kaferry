@@ -27,6 +27,8 @@ def replicated(**settings):
 BOUNDED = {f'partitions-{n}': kafka(n) for n in (1, 4, 16, 64, 256)}
 BOUNDED.update({'value-128': kafka(size=128), 'value-65536': kafka(size=65536, records=8192)})
 SCALING = {f'workers-{n}': kafka(size=128, records=0, workers=n) for n in (1, 2, 4, 8)}
+for workers in (4, 8):
+    SCALING[f'workers-{workers}'].update(version=2, seed_per_worker=4000000)
 REPLICATED = {f'leaders-{n}': replicated(leaders=n) for n in (1, 3)}
 for side in ('source', 'destination'):
     for delay in (5, 25):
