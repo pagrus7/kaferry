@@ -101,7 +101,12 @@ func (r *Runner) pause() error {
 		if atLimit {
 			r.flow.steady = false
 		}
-		if paused != p.paused {
+		if p.stop != nil && !p.stopSent {
+			if err := r.source.StopPartition(id); err != nil {
+				return err
+			}
+			p.stopSent, p.paused = true, true
+		} else if paused != p.paused {
 			if err := r.source.Pause(id, paused); err != nil {
 				return err
 			}

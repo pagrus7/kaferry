@@ -19,19 +19,26 @@ type recordPoller interface {
 }
 type fetchPump struct {
 	client  recordPoller
+	request chan int
 	fetched chan fetchResult
 	done    chan struct{}
 }
 
 func newFetchPump(client recordPoller) *fetchPump {
-	return &fetchPump{client: client, fetched: make(chan fetchResult), done: make(chan struct{})}
+	return &fetchPump{client: client, request: make(chan int), fetched: make(chan fetchResult), done: make(chan struct{})}
 }
 func (p *fetchPump) run(ctx context.Context) {
 	defer close(p.done)
 	defer p.client.AllowRebalance()
 	for {
 		p.client.AllowRebalance()
-		fetch := p.client.PollRecords(ctx, 1)
+		var limit int
+		select {
+		case limit = <-p.request:
+		case <-ctx.Done():
+			return
+		}
+		fetch := p.client.PollRecords(ctx, limit)
 		if ctx.Err() != nil {
 			return
 		}

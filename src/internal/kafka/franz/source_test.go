@@ -175,8 +175,7 @@ func TestSourceRevokesOnlyNamedPartitionsAndTreatsLostSeparately(t *testing.T) {
 	s.partitions[2] = &sourcePartition{position: 8}
 	s.partitions[0].paused = true
 	s.partitions[2].paused = true
-	s.partitions[0].held = &kgo.Record{Partition: 0}
-	s.partitions[2].held = &kgo.Record{Partition: 2}
+	s.bufferRecords([]*kgo.Record{{Partition: 0}, {Partition: 2}})
 	// When partition zero is lost, then only its generation's state is removed.
 	event := lifecycleEvent{ids: []int32{0}, revoke: true, lost: true, answer: make(chan lifecycleAnswer, 1)}
 	require.NoError(t, s.lifecycle(context.Background(), event))

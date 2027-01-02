@@ -81,6 +81,7 @@ func (s *testSource) Poll(_ context.Context, d time.Duration) (Event, error) {
 	return e, nil
 }
 func (s *testSource) Pause(id int32, paused bool) error { s.paused[id] = paused; return nil }
+func (s *testSource) StopPartition(id int32) error      { return s.Pause(id, true) }
 func (*testSource) Close() error                        { return nil }
 
 type testSink struct {
