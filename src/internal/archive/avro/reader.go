@@ -81,6 +81,7 @@ func (c *Codec) Open(input io.ReaderAt, size int64) (*Reader, error) {
 // Block holds one decompressed block. Reopening at Start avoids preceding blocks.
 type Block struct {
 	Start, End int64
+	RawBytes   int64
 	Count      int64
 	index      int64
 	last       int64
@@ -92,6 +93,11 @@ type Block struct {
 }
 
 func (r *Reader) Block(position int64) (*Block, error) {
+	return r.ReadBlock(position, nil)
+}
+
+// ReadBlock calls reserve with the validated raw size before decompression.
+func (r *Reader) ReadBlock(position int64, reserve func(int64)) (*Block, error) {
 	if position == r.size {
 		return nil, io.EOF
 	}
@@ -129,7 +135,7 @@ func (r *Reader) Block(position int64) (*Block, error) {
 		return nil, errors.New("archive block sync mismatch")
 	}
 	end := position + input.bytes
-	raw, err := r.codec.decompress(compressed)
+	raw, err := r.codec.decompress(compressed, reserve)
 	if err != nil {
 		return nil, err
 	}
@@ -137,13 +143,16 @@ func (r *Reader) Block(position int64) (*Block, error) {
 		return nil, errors.New("archive record count exceeds block data")
 	}
 	decoder := lib.NewReader(nil, 0, lib.WithReaderConfig(r.codec.api)).Reset(raw)
-	return &Block{Start: position, End: end, Count: count, last: -1, reader: decoder, codec: r.codec, identity: r.Identity, first: position == r.Start}, nil
+	return &Block{RawBytes: int64(len(raw)), Start: position, End: end, Count: count, last: -1, reader: decoder, codec: r.codec, identity: r.Identity, first: position == r.Start}, nil
 }
 
-func (c *Codec) decompress(compressed []byte) ([]byte, error) {
+func (c *Codec) decompress(compressed []byte, reserve func(int64)) ([]byte, error) {
 	rawSize, err := snappy.DecodedLen(compressed[:len(compressed)-4])
 	if err != nil || int64(rawSize) > c.limit {
 		return nil, errors.New("invalid or oversized decoded Avro block")
+	}
+	if reserve != nil {
+		reserve(int64(rawSize))
 	}
 	return (&ocf.SnappyCodec{}).Decode(compressed)
 }

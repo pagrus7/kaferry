@@ -8,7 +8,7 @@ Load rates measure the interval from releasing SQL input until process exit on a
 
 ### Throughput history
 
-The [throughput matrix](design/qualification.md#paired-performance) records 19 cases in `release-results.json`. Bounded timing runs from SQL input release through process exit. Backlogged rates measure destination output during a timed window. MiB/s counts uncompressed keys, values and header names and values. CPU seconds per million use all verified records over the worker processes' lifetimes, including warm-up and drain. Sampled memory can miss peaks. Save counts and cumulative save duration come from the workers' exported histograms.
+The [throughput matrix](design/qualification.md#paired-performance) records 20 cases in `release-results.json`. Bounded timing runs from SQL input release through process exit. Backlogged rates measure destination output during a timed window. MiB/s counts uncompressed keys, values and header names and values. CPU seconds per million use all verified records over the worker processes' lifetimes, including warm-up and drain. Sampled memory can miss peaks. Save counts and cumulative save duration come from the workers' exported histograms.
 
 Download each tag's JSON and `release-results.SHA256SUMS` together into its own directory. Pass the JSON paths in release order from a checkout of the project.
 

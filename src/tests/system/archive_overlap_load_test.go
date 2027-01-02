@@ -15,7 +15,7 @@ import (
 
 //kaferry:guarantee replay
 func TestLoadArchiveOverlap(t *testing.T) {
-	// Given sixteen files whose offset ranges fully overlap, exceeding the default block cache.
+	// Given sixteen files whose offset ranges fully overlap, exceeding the smaller explicit cache.
 	root := t.TempDir()
 	src := filepath.Join(root, "input")
 	require.NoError(t, os.Mkdir(src, 0700))
@@ -33,12 +33,18 @@ func TestLoadArchiveOverlap(t *testing.T) {
 		require.NoError(t, writer.Flush())
 		require.NoError(t, f.Close())
 	}
-	for _, blocks := range []int{8, 32} {
-		t.Run(fmt.Sprintf("cache-%d", blocks), func(t *testing.T) {
+	for _, blocks := range []int{0, 8, 32} {
+		name := "default"
+		settings := ""
+		if blocks > 0 {
+			name = fmt.Sprintf("cache-%d", blocks)
+			settings = fmt.Sprintf("archive_replay_blocks=%d\n", blocks)
+		}
+		t.Run(name, func(t *testing.T) {
 			directory := t.TempDir()
 			out := filepath.Join(directory, "output")
 			cfg := filepath.Join(directory, "worker.toml")
-			require.NoError(t, os.WriteFile(cfg, []byte(fmt.Sprintf("[worker]\ncheckpoint_dir=%q\narchive_replay_blocks=%d\n", directory, blocks)), 0600))
+			require.NoError(t, os.WriteFile(cfg, []byte(fmt.Sprintf("[worker]\ncheckpoint_dir=%q\n%s", directory, settings)), 0600))
 			query := fmt.Sprintf("INSERT INTO ARCHIVE '%s' SELECT * FROM ARCHIVE '%s' WITH (GROUP='overlap') ", out, src)
 			// When the engine copies the fixed snapshot, measure the bounded-cache behavior.
 			report := measureArchiveCLI(t, query, cfg, 16000)
@@ -57,7 +63,7 @@ func TestLoadArchiveOverlap(t *testing.T) {
 			})
 			require.Len(t, seen, 16000)
 			report.VerifiedRecords = len(seen)
-			t.Logf("cache=%d records/s=%.0f elapsed=%.3fs cpu=%.3fs RSS=%.1fMiB", blocks, report.RecordsPerSecond, report.ElapsedSeconds, report.ChildCPUSeconds, float64(report.SampledPeakRSSBytes)/(1<<20))
+			t.Logf("%s records/s=%.0f elapsed=%.3fs cpu=%.3fs RSS=%.1fMiB", name, report.RecordsPerSecond, report.ElapsedSeconds, report.ChildCPUSeconds, float64(report.SampledPeakRSSBytes)/(1<<20))
 		})
 	}
 }

@@ -247,9 +247,11 @@ class ReleaseResultsTest(unittest.TestCase):
                       peak_uncommitted_records=5000, peak_uncommitted_bytes=2000000)
         for key, test in throughput.OVERLAP.items():
             item = dict(common, test=test, workload=throughput.OVERLAP_PROFILE, records=16000, verified_records=16000,
-                        archive_source_files=16, archive_replay_blocks=int(key.split('-')[1]), archive_format='avro',
+                        archive_source_files=16, archive_format='avro',
                         logical_bytes=16*2890 + 22000 + 16000, elapsed_seconds=2, records_per_second=8000,
                         measurement_method='sql_release_to_exit')
+            if key != 'overlap-default':
+                item['archive_replay_blocks'] = int(key.split('-')[1])
             (load / f'{key}.metrics.json').write_text(json.dumps(item))
         for suite, cases in throughput.SUITES.items():
             directory = self.root / f'qualification-throughput-{suite}'
@@ -261,15 +263,16 @@ class ReleaseResultsTest(unittest.TestCase):
         self.generate()
         csv_output = io.StringIO()
         history([self.root / 'report/release-results.json'], csv_output)
-        # Then every scenario, including both versioned overlap profiles, has a numeric rate.
+        # Then every scenario, including the default and explicit overlap profiles, has a numeric rate.
         results = list(csv.DictReader(io.StringIO(csv_output.getvalue())))
         markdown = (self.root / 'report/release-results.md').read_text()
         for suite in throughput.SUITES:
             self.assertIn(f'{suite} CPU', markdown)
-        self.assertEqual(len(results), 19)
+        self.assertEqual(len(results), 20)
         self.assertEqual({r['case'] for r in results}, throughput.RECIPES.keys() | throughput.OVERLAP.keys())
         self.assertTrue(all(float(r['mib_per_second']) > 0 for r in results))
         recipes = {r['case']: json.loads(r['recipe']) for r in results}
+        self.assertEqual(recipes['overlap-default']['archive_replay_blocks'], 'default')
         self.assertEqual(recipes['overlap-8']['workload'], throughput.OVERLAP_PROFILE)
         self.assertEqual(recipes['workers-1']['workload']['name'], 'repeated-keyed-v1')
         self.assertEqual(recipes['workers-1']['workload']['key_count'], 257)

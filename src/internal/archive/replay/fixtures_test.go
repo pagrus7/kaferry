@@ -131,10 +131,14 @@ func codec(t testing.TB) *avro.Codec {
 }
 func writeFile(t testing.TB, root string, id int, values []avro.Record, blockRecords int) File {
 	t.Helper()
+	return writeWithCodec(t, root, id, values, blockRecords, codec(t))
+}
+func writeWithCodec(t testing.TB, root string, id int, values []avro.Record, blockRecords int, c *avro.Codec) File {
+	t.Helper()
 	meta := descriptor(id, values)
 	f, err := os.Create(filepath.Join(root, meta.name()))
 	require.NoError(t, err)
-	w, err := codec(t).NewWriter(f, meta.Identity)
+	w, err := c.NewWriter(f, meta.Identity)
 	require.NoError(t, err)
 	for i, r := range values {
 		require.NoError(t, w.Append(r))
@@ -144,7 +148,7 @@ func writeFile(t testing.TB, root string, id int, values []avro.Record, blockRec
 	}
 	require.NoError(t, w.Flush())
 	require.NoError(t, f.Close())
-	result, err := NewCatalog(root, codec(t), NativeFiles{}).describe(meta.name(), true, nil)
+	result, err := NewCatalog(root, c, NativeFiles{}).describe(meta.name(), true, nil)
 	require.NoError(t, err)
 	return result
 }

@@ -27,7 +27,7 @@ func (d *Duration) UnmarshalText(text []byte) error {
 type Worker struct {
 	ArchiveCaptureOpenFiles int      `toml:"archive_capture_open_files"`
 	ArchiveReplayOpenFiles  int      `toml:"archive_replay_open_files"`
-	ArchiveReplayBlocks     int      `toml:"archive_replay_blocks"`
+	ArchiveReplayBlocks     *int     `toml:"archive_replay_blocks"`
 	ArchiveBlockMaxBytes    int64    `toml:"max_frame_bytes"`
 	PartitionRecordCap      int      `toml:"partition_record_cap"`
 	PartitionByteCap        int64    `toml:"partition_byte_cap"`
@@ -67,7 +67,7 @@ func Defaults(home string) Config {
 		directory := filepath.Join(home, ".kaferry", "checkpoints")
 		checkpointDir = &directory
 	}
-	return Config{Connections: make(plan.Profiles), Worker: Worker{ArchiveCaptureOpenFiles: 1024, ArchiveReplayOpenFiles: 32, ArchiveReplayBlocks: 8, ArchiveBlockMaxBytes: 64 << 20, PartitionRecordCap: 5000, PartitionByteCap: 16 << 20, RecordCap: 20000, ByteCap: 128 << 20, DeliveryTimeout: Duration{time.Minute}, ShutdownTimeout: Duration{DefaultShutdownTimeout}, IdleExit: Duration{30 * time.Second}, CheckpointDir: checkpointDir, ProgressInterval: Duration{30 * time.Second}}}
+	return Config{Connections: make(plan.Profiles), Worker: Worker{ArchiveCaptureOpenFiles: 1024, ArchiveReplayOpenFiles: 32, ArchiveBlockMaxBytes: 64 << 20, PartitionRecordCap: 5000, PartitionByteCap: 16 << 20, RecordCap: 20000, ByteCap: 128 << 20, DeliveryTimeout: Duration{time.Minute}, ShutdownTimeout: Duration{DefaultShutdownTimeout}, IdleExit: Duration{30 * time.Second}, CheckpointDir: checkpointDir, ProgressInterval: Duration{30 * time.Second}}}
 }
 
 func (l *Loader) Load(path string) (Config, error) {
@@ -99,7 +99,7 @@ func (l *Loader) Load(path string) (Config, error) {
 }
 
 func (w Worker) Validate() error {
-	if w.ArchiveCaptureOpenFiles <= 0 || w.ArchiveReplayOpenFiles <= 0 || w.ArchiveReplayBlocks <= 0 {
+	if w.ArchiveCaptureOpenFiles <= 0 || w.ArchiveReplayOpenFiles <= 0 || (w.ArchiveReplayBlocks != nil && *w.ArchiveReplayBlocks <= 0) {
 		return fmt.Errorf("worker archive file and block budgets must be positive")
 	}
 

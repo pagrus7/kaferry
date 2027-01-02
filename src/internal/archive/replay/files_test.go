@@ -36,12 +36,12 @@ func (m *measuredOpener) Open(f File) (Handle, error) {
 	m.peak = max(m.peak, m.active)
 	return &measuredHandle{Handle: h, owner: m}, nil
 }
-func (h *measuredHandle) Block(pos int64) (*avro.Block, error) {
+func (h *measuredHandle) ReadBlock(pos int64, reserve func(int64)) (*avro.Block, error) {
 	h.owner.blocks++
 	if h.owner.blockErr != nil {
 		return nil, h.owner.blockErr
 	}
-	return h.Handle.Block(pos)
+	return h.Handle.ReadBlock(pos, reserve)
 }
 func (h *measuredHandle) Close() error {
 	h.owner.active--
@@ -362,4 +362,40 @@ func TestCatalogRejectsDuplicateFileIDsAcrossWriters(t *testing.T) {
 	// When selecting inputs, then reject the alias before a replay session can pin it.
 	_, err := NewCatalog(root, codec(t), NativeFiles{}).Select(nil)
 	require.ErrorContains(t, err, "duplicate archive file ID")
+}
+
+//kaferry:guarantee replay
+func TestReplayEvictsByRawSizeAndRecency(t *testing.T) {
+	// Given room for two highly compressible blocks but not three.
+	root := t.TempDir()
+	values := records(42, 43)
+	values[0].Value = make([]byte, 4096)
+	a := writeFile(t, root, 1, values, 0)
+	b := writeFile(t, root, 2, values, 0)
+	c := writeFile(t, root, 3, values, 0)
+	meter := &measuredOpener{Opener: NewCatalog(root, codec(t), NativeFiles{})}
+	pool, err := NewPool(meter, Limits{OpenFiles: 1, Blocks: 32, RawBytes: 9 << 10})
+	require.NoError(t, err)
+	defer pool.Close()
+	read := func(file File, pos Position) Position {
+		t.Helper()
+		item, next, err := pool.Read(file, pos)
+		require.NoError(t, err)
+		require.Equal(t, values[pos.Record], item)
+		return next
+	}
+	// When reading C after revisiting A, then only B needs a reload.
+	next := read(a, initial(a))
+	read(b, initial(b))
+	read(a, next)
+	read(c, initial(c))
+	read(a, next)
+	require.Equal(t, 3, meter.blocks)
+	read(b, initial(b))
+	require.Equal(t, 4, meter.blocks)
+	// When rewinding A, then replacing its decoder still leaves room for B.
+	read(a, initial(a))
+	read(b, initial(b))
+	require.Equal(t, 5, meter.blocks)
+	require.Equal(t, 1, meter.peak)
 }

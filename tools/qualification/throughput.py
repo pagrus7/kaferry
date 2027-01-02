@@ -34,6 +34,7 @@ for side in ('source', 'destination'):
     for delay in (5, 25):
         REPLICATED[f'{side}-delay-{delay}'] = replicated(leaders=3, **{side+'_ms': delay})
 OVERLAP = {f'overlap-{blocks}': f'TestLoadArchiveOverlap/cache-{blocks}' for blocks in (8, 32)}
+OVERLAP['overlap-default'] = 'TestLoadArchiveOverlap/default'
 OVERLAP_PROFILE = dict(name='overlap-v1', source_compression='not applicable', value_bytes_min_max=[3, 6],
                        value_entropy='file:offset', key_count=0, null_key_every=1, zipf_s_v=[0, 0], seed=0,
                        header_count=0)
@@ -119,8 +120,9 @@ def validate(case, item, digest):
             not math.isclose(n/seconds, item['records_per_second'])):
         raise ValueError(f'{case}: invalid measurement or executable')
     if case in OVERLAP:
+        expected_blocks = None if case == 'overlap-default' else int(case.split('-')[1])
         if (item['test'] != OVERLAP[case] or item['archive_source_files'] != 16 or
-                item['archive_replay_blocks'] != int(case.split('-')[1]) or item['archive_format'] != 'avro' or
+                item.get('archive_replay_blocks') != expected_blocks or item['archive_format'] != 'avro' or
                 item['workload'] != OVERLAP_PROFILE):
             raise ValueError('incorrect archive workload')
         count = 16000

@@ -205,7 +205,7 @@ func (c *Catalog) header(f InputFile) (*avro.Reader, int64, error) {
 }
 
 type Handle interface {
-	Block(int64) (*avro.Block, error)
+	ReadBlock(int64, func(int64)) (*avro.Block, error)
 	Close() error
 }
 type Opener interface{ Open(File) (Handle, error) }

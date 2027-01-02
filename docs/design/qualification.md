@@ -170,7 +170,7 @@ The first command with two identical revisions measures noise. Repeat it before 
 | `fetch` | Source leaders on one or three brokers, then 5 or 25 ms source response delay with distributed leaders |
 | `backpressure` | Distributed leaders with 0, 5 or 25 ms destination response delay |
 | `replicated` | All six distinct fetch and backpressure cases |
-| `overlap` | 16 overlapping Avro files with 8 or 32 cached blocks |
+| `overlap` | 16 overlapping Avro files using the default replay cache and explicit limits of 8 and 32 blocks |
 
 For scaling runs, check free space on the broker before starting and monitor it during the run. The eight-worker case copies 32 million initial records, about 9.5 GB of logical data across the two topics. Allow additional space for Kafka overhead and for input and output added during the 40 seconds of sampling.
 

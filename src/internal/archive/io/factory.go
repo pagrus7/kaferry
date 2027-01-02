@@ -45,7 +45,8 @@ func (f *Factory) OpenSource(p plan.Plan, fp string, w config.Worker, partitionC
 		return nil, err
 	}
 	catalog := replay.NewCatalog(p.Source.Name, codec, replay.NativeFiles{})
-	pool, err := replay.NewPool(catalog, replay.Limits{OpenFiles: w.ArchiveReplayOpenFiles, Blocks: w.ArchiveReplayBlocks})
+	limits := replay.CacheLimits(w.ArchiveReplayOpenFiles, w.ArchiveReplayBlocks, w.ArchiveBlockMaxBytes)
+	pool, err := replay.NewPool(catalog, limits)
 	if err != nil {
 		return nil, err
 	}
