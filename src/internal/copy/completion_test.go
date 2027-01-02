@@ -43,3 +43,25 @@ func TestKafkaEOFAloneReachesFixedEnd(t *testing.T) {
 	require.True(t, done)
 	require.Equal(t, [][]Cursor{{{Position: 3, End: new(int64(3)), Stop: &Stop{Reason: StopTip, At: 3}}}}, store.saves)
 }
+
+func TestOnlyCompletedPartitionReleasesBufferedInput(t *testing.T) {
+	// Given two active partitions with room for one record each.
+	r, source, sink, _, _ := fixture(t)
+	r.limits.PartitionRecordCap = 1
+	require.NoError(t, r.Assign([]Assignment{{Cursor: Cursor{End: new(int64(1))}}, {Cursor: Cursor{Partition: 1}}}))
+	// When one reaches its end while the other is at capacity, only the first stops.
+	for _, id := range []int32{0, 1} {
+		require.NoError(t, r.input(t.Context(), incoming(id, 0, 1)))
+	}
+	require.NoError(t, r.advance(t.Context()))
+	require.NoError(t, r.pause())
+	require.True(t, source.paused[1])
+	require.Equal(t, []int32{0}, source.stopped)
+	// Then saving lets the other partition resume without stopping the first again.
+	sink.reports <- Delivery{Token: sink.writes[1]}
+	require.NoError(t, r.advance(t.Context()))
+	require.NoError(t, r.commit(r.ids()))
+	require.NoError(t, r.pause())
+	require.False(t, source.paused[1])
+	require.Equal(t, []int32{0}, source.stopped)
+}

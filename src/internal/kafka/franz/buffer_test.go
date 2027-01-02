@@ -1,7 +1,9 @@
 package franz
 
 import (
+	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -66,21 +68,68 @@ func TestWorkerBufferShrinksRequestsAndReleasesStoppedRecords(t *testing.T) {
 }
 
 func TestSaturatedBufferStillServicesLoss(t *testing.T) {
-	// Given a paused partition occupying every slot.
-	s, _ := sourceFixture(t)
-	s.buffer = inputBuffer{maxRecords: 1, target: 1024}
-	require.NoError(t, s.Pause(0, true))
-	s.bufferRecords([]*kgo.Record{{Offset: 1}})
-	require.Zero(t, s.buffer.request())
-	// When ownership is lost, then the old tail is discarded and no poll for zero is issued.
-	s.pump.request = make(chan int, 1)
-	s.bridge.events = make(chan lifecycleEvent, 1)
-	s.bridge.events <- lifecycleEvent{revoke: true, lost: true, ids: []int32{0}, answer: make(chan lifecycleAnswer, 1)}
-	event, err := s.Poll(t.Context(), time.Second)
-	require.NoError(t, err)
-	require.Empty(t, event)
-	require.Empty(t, s.pump.request)
-	require.Empty(t, s.partitions)
-	require.Equal(t, 1, s.buffer.request())
-	require.Zero(t, s.buffer.bytes)
+	synctest.Test(t, func(t *testing.T) {
+		// Given a paused partition occupying every slot.
+		s, _ := sourceFixture(t)
+		s.buffer = inputBuffer{maxRecords: 1, target: 1024}
+		require.NoError(t, s.Pause(0, true))
+		s.bufferRecords([]*kgo.Record{{Offset: 1}})
+		require.Zero(t, s.buffer.request())
+		// When ownership is lost, then the old tail is discarded and no poll for zero is issued.
+		s.pump.request = make(chan int, 1)
+		empty, err := s.Poll(t.Context(), time.Second)
+		require.NoError(t, err)
+		require.Empty(t, empty)
+		require.Empty(t, s.pump.request)
+		s.bridge.events = make(chan lifecycleEvent, 1)
+		s.bridge.events <- lifecycleEvent{revoke: true, lost: true, ids: []int32{0}, answer: make(chan lifecycleAnswer, 1)}
+		event, err := s.Poll(t.Context(), time.Second)
+		require.NoError(t, err)
+		require.Empty(t, event)
+		require.Empty(t, s.pump.request)
+		require.Empty(t, s.partitions)
+		require.Equal(t, 1, s.buffer.request())
+		require.Zero(t, s.buffer.bytes)
+	})
+}
+
+type recordingPoller struct{ limits []int }
+
+func (*recordingPoller) AllowRebalance() {}
+func (p *recordingPoller) PollRecords(_ context.Context, limit int) kgo.Fetches {
+	p.limits = append(p.limits, limit)
+	partition := kgo.FetchPartition{Partition: 0}
+	for n := range limit {
+		partition.Records = append(partition.Records, &kgo.Record{Offset: int64(len(p.limits) + n)})
+	}
+	return kgo.Fetches{{Topics: []kgo.FetchTopic{{Partitions: []kgo.FetchPartition{partition}}}}}
+}
+
+func TestPumpRequestsOnlyAvailableCapacity(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Given a new source with space for three records.
+		s, _ := sourceFixture(t)
+		client := &recordingPoller{}
+		s.pump = newFetchPump(client)
+		s.buffer = inputBuffer{maxRecords: 3, target: 1024}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go s.pump.run(ctx)
+		// When polling four records, then the second request fills the buffer.
+		for pos := range int64(4) {
+			event, err := s.Poll(ctx, time.Second)
+			require.NoError(t, err)
+			require.NotNil(t, event.Input)
+			require.Equal(t, pos+1, event.Input.Cursor.Position)
+		}
+		synctest.Wait()
+		require.Equal(t, []int{1, 3}, client.limits)
+		cancel()
+		synctest.Wait()
+		select {
+		case <-s.pump.done:
+		default:
+			t.Fatal("pump did not stop between requests")
+		}
+	})
 }
